@@ -31,6 +31,11 @@ before_uninstall = "green_print_studio.install.before_uninstall"
 # "Open in Studio" in ERPNext's own Print screen
 page_js = {"print": "public/js/print_screen.js"}
 
+if not _v16:
+	# "Print Studio" in the left list. v16 shows the app on its Desktop by itself.
+	app_include_icons = ["green_print_studio/icons/green_print_studio_icons.svg"]
+	app_include_js = ["/assets/green_print_studio/js/sidebar_v15.js?v=101"]
+
 jinja = {
 	"methods": [
 		"green_print_studio.jinja.green_print",

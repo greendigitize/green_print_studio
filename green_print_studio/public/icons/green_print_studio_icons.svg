@@ -1,0 +1,8 @@
+<svg id="green-print-studio-symbols" aria-hidden="true" style="display: none;" xmlns="http://www.w3.org/2000/svg">
+	<symbol viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg" id="icon-green-print-studio">
+		<path d="M9 18H5a1.5 1.5 0 0 1-1.5-1.5v-13A1.5 1.5 0 0 1 5 2h6l4 4v3" fill="none" stroke="var(--icon-stroke, currentColor)" stroke-linecap="round" stroke-linejoin="round"></path>
+		<path d="M11 2v4h4M6.2 9h5M6.2 12h2.6" fill="none" stroke="var(--icon-stroke, currentColor)" stroke-linecap="round" stroke-linejoin="round"></path>
+		<rect x="10.2" y="11.2" width="8.3" height="6.6" rx="1.6" fill="#2E9E5B" stroke="none"></rect>
+		<path d="M12.4 13.6h3.9M12.4 15.5h2.4" fill="none" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round"></path>
+	</symbol>
+</svg>
