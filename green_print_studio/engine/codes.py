@@ -8,11 +8,12 @@ import html
 import re
 
 import frappe
-from frappe.utils import cint, cstr, formatdate, now_datetime
+from frappe.utils import cint, cstr, flt, formatdate, now_datetime
 
 from green_print_studio.engine.context import format_value
 from green_print_studio.engine.labels import LABELS, PROFILES
 from green_print_studio.engine.layout import BLOCKS
+from green_print_studio.engine.table import texts
 
 
 
@@ -59,6 +60,32 @@ SPECIAL = {
 	"today": ("Today's date", ""),
 	"now": ("Date and time of printing", ""),
 }
+
+# worked out per line, for a Table row that repeats for every item and for Text columns
+LINE = {
+	"line_no": "Line number",
+	"vat_percent": "VAT / Tax %",
+	"vat_amount": "VAT / Tax amount",
+	"total_with_vat": "Total with tax",
+}
+LEDGER = {"account": "Account", "description": "Description", "debit": "Debit", "credit": "Credit"}
+
+
+def line_value(name, data, row):
+	if name == "line_no":
+		return cstr(next((n for n, r in enumerate(data.rows(), start=1) if r is row), row.get("idx") or ""))
+	if data.kind in ("payment", "journal"):
+		if name in ("debit", "credit"):
+			return data.money(row.get(name)) if flt(row.get(name)) else ""
+		return cstr(row.get(name)) if name in LEDGER else None
+	if name in LINE:
+		rate, amount = data.item_tax.get(row.get("name") or row.get("idx"), (0, 0))
+		if name == "vat_percent":
+			return f"{rate:g}%"
+		return data.money(amount if name == "vat_amount" else flt(row.get("net_amount")) + amount)
+	if not row.get("doctype") and isinstance(row.get(name), (int, float)):  # the made-up sample voucher
+		return data.money(row.get(name)) if name in ("rate", "amount", "net_rate", "net_amount") else format_value(frappe._dict(fieldtype="Float"), row.get(name), data)
+	return None
 
 
 def special(name, data):
@@ -119,7 +146,10 @@ def lookup(path, data, row=None):
 	if root == "doc":
 		return _read(data.doc, field, data)
 	if root in ("item", "row"):
-		return _read(row, field, data) if row is not None else ""
+		if row is None:
+			return ""
+		ready = line_value(field, data, row)
+		return _read(row, field, data) if ready is None else ready
 	if root == "company":
 		return _read(data.company_doc, field, data)
 	if root in ("party", "customer", "supplier"):
@@ -232,7 +262,7 @@ def code_list(doctype, data=None):
 			{
 				"key": table.fieldname,
 				"title": f"{table.label or table.fieldname} (table)",
-				"where": "Items Table block: columns, or a Text column"
+				"where": "Items Table block, or a Table row that repeats for every item"
 				if is_main
 				else "Text, Terms and Title blocks. [0] is the first line, [1] the second",
 				"loop": f"{{% for row in doc.{table.fieldname} %}} ... {{% endfor %}}",
@@ -241,6 +271,18 @@ def code_list(doctype, data=None):
 			}
 		)
 
+	names = LEDGER if profile["kind"] in ("payment", "journal") else LINE if profile["kind"] == "items" else {}
+	first = (data.rows() or [None])[0] if data else None
+	groups.insert(
+		1,
+		{
+			"key": "line",
+			"title": "Every line, ready-made",
+			"where": "Table block: a row that repeats for every item",
+			"line": True,
+			"rows": [_entry(text, f"item.{name}", "", "Ready", value_of(f"item.{name}", first)) for name, text in {"line_no": "Line number", **names}.items()],
+		},
+	)
 	groups.append(_linked("company", "Company", "Company", value_of))
 	if profile["side"] or doctype == "Payment Entry":
 		kind = data.party_link[0] if data and data.party_link[0] else profile["side"] or "Customer"
@@ -359,6 +401,14 @@ def place_list(renderer):
 			add(b, "QR", f"{{{{ doc.{field} }}}}" if "/" not in field else field, "QR" if data.qr(b.get("f")) else "")
 		elif t == "field" and b.get("f"):
 			add(b, b.get("lbl") or field_label(doctype, b["f"]), f"{{{{ doc.{b['f']} }}}}", lookup(f"doc.{b['f']}", data) or "")
+		elif t == "table":
+			first = (data.rows() or [None])[0]
+			for i, j, cell in texts(b):
+				if cell.get("x"):
+					line = first if b["rows"][i].get("each") else None
+					add(b, f"Row {i + 1}, column {j + 1}", cell["x"], html.unescape(fill(cell["x"], data, line).replace("<br>", " ")))
+				if cell.get("img"):
+					add(b, f"Row {i + 1}, column {j + 1}", f"Image: {cell['img']}")
 		elif t == "text":
 			add(b, "Your text", b.get("x") or "")
 		elif t == "terms":

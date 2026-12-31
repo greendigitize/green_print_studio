@@ -8,6 +8,7 @@ from frappe.utils import cint, cstr, now_datetime
 
 from green_print_studio.engine import codes
 from green_print_studio.engine import layout as layouts
+from green_print_studio.engine import native
 from green_print_studio.engine import style
 from green_print_studio.engine.labels import LABELS, PROFILES
 from green_print_studio.engine.render import Renderer
@@ -169,19 +170,18 @@ def get_codes(doctype, layout=None, docname=None):
 	}
 
 
-@frappe.whitelist()
-def draft_pdf(name, docname=None):
-	"""PDF of the saved draft, without publishing it."""
+@frappe.whitelist(methods=["POST"])
+def test_pdf(doctype, layout, docname=None):
+	"""PDF of what is on the screen. Nothing is saved."""
 	_guard()
 	from frappe.utils.pdf import get_pdf
 
 	from green_print_studio.engine.render import page
 
-	row = frappe.get_doc(DT, name)
-	doc = _voucher(row.document_type, docname)
-	html = page(layouts.clean(row.draft or row.published, row.document_type), doc, print_settings=frappe.get_cached_doc("Print Settings").as_dict())
+	doc = _voucher(_doctype(doctype), docname)
+	html = page(layouts.clean(layout, doctype), doc, print_settings=frappe.get_cached_doc("Print Settings").as_dict())
 	html = f'<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><div class="print-format">{html}</div></body></html>'
-	frappe.local.response.filename = f"{frappe.scrub(name)}.pdf"
+	frappe.local.response.filename = f"{frappe.scrub(doctype)}_test.pdf"
 	frappe.local.response.filecontent = get_pdf(html)
 	frappe.local.response.type = "pdf"
 
@@ -242,15 +242,15 @@ def publish_doc(doc):
 	frappe.clear_cache(doctype=doc.document_type)
 
 
-@frappe.whitelist(methods=["POST"])
-def restore(name, index):
-	"""Puts an older published version back into the draft. Nothing changes for users until it is published."""
+@frappe.whitelist()
+def get_version(name, index):
+	"""An older published version, to open on the screen. Nothing is saved here."""
 	_guard()
 	doc = frappe.get_doc(DT, name)
 	history = json.loads(doc.history or "[]")
 	if not 0 <= cint(index) < len(history):
 		frappe.throw(_("This version no longer exists."))
-	return save_draft(name, history[cint(index)]["layout"])
+	return layouts.clean(history[cint(index)]["layout"], doc.document_type)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -270,6 +270,64 @@ def set_default(name):
 
 
 # ---- native print format -------------------------------------------------------------------------
+
+
+def native_html(doc):
+	"""The layout as a complete ERPNext Print Format that works without this app. See engine/native.py"""
+	rows = [doc]
+	if not doc.only_company:
+		rows += [
+			frappe.get_doc(DT, name)
+			for name in frappe.get_all(
+				DT,
+				filters={"document_type": doc.document_type, "paper": doc.paper, "only_company": ["is", "set"], "published": ["is", "set"]},
+				order_by="published_on asc",
+				pluck="name",
+			)
+		]
+	companies = {r.only_company: layouts.clean(r.published, r.document_type) for r in rows[1:]}
+	html = native.template(doc.document_type, layouts.clean(doc.published or doc.draft, doc.document_type), companies)
+	return native.pack(
+		html,
+		{
+			"doctype": doc.document_type,
+			"layouts": [
+				{"title": r.name, "company": r.only_company, "paper": r.paper, "standard": r.is_standard, "draft": r.draft, "published": r.published, "history": r.history}
+				for r in rows
+			],
+		},
+	)
+
+
+def native_module(doctype):
+	"""Module of the document itself: records of this app's own module go when the app goes."""
+	return frappe.db.get_value("DocType", doctype, "module")
+
+
+@frappe.whitelist(methods=["POST"])
+def save_native(name, title):
+	"""A copy of the published design as an ordinary ERPNext Print Format."""
+	_guard()
+	doc = frappe.get_doc(DT, name)
+	title = cstr(title).strip()
+	if not doc.published:
+		frappe.throw(_("Publish the layout first."))
+	if not title or frappe.db.exists("Print Format", title):
+		frappe.throw(_("A Print Format named {0} already exists. Please choose another name.").format(frappe.bold(title)))
+	pf = frappe.new_doc("Print Format")
+	pf.update(
+		{
+			"doc_type": doc.document_type,
+			"module": native_module(doc.document_type),
+			"custom_format": 1,
+			"print_format_type": "Jinja",
+			"standard": "No",
+			# a copy is only a print, not something the Studio opens again
+			"html": native.MARK.sub("", native_html(doc)).lstrip("\n"),
+		}
+	)
+	pf.insert(ignore_permissions=True, set_name=title)
+	return pf.name
 
 
 def ensure_print_format(doc):

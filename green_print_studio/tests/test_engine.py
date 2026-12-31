@@ -3,7 +3,7 @@ import unittest
 
 import frappe
 
-from green_print_studio.engine import codes, layout, qr
+from green_print_studio.engine import codes, layout, native, qr
 from green_print_studio.engine.context import Data, arabic_words
 from green_print_studio.engine.labels import PROFILES
 from green_print_studio.engine.render import page
@@ -55,3 +55,39 @@ class TestEngine(unittest.TestCase):
 		self.assertTrue(qr.barcode_uri("ACC-SINV-2026-00001").startswith("data:image/png"))
 		self.assertIsNone(qr.barcode_uri("فاتورة"))
 		self.assertTrue(frappe.db.exists("Role", "Print Studio Manager"))
+
+	def test_places_are_all_or_nothing(self):
+		place = {"x": 60, "y": 10, "w": 80, "h": 20}
+		out = layout.clean({"blocks": [{"t": "line", "g": place}, {"t": "gap", "g": {"x": 0, "y": 40, "w": 50, "h": 9}}]}, "Quotation")
+		self.assertEqual(out["blocks"][0]["g"], {"x": 20, "y": 10, "w": 80, "h": 20})
+		out = layout.clean({"blocks": [{"t": "line", "g": place}, {"t": "gap"}]}, "Quotation")
+		self.assertFalse(layout.is_free(out))
+
+	def test_table_block(self):
+		cells = [{"x": "{{ item.line_no }}: {{ item.item_name }}", "cs": 9}, {}]
+		block = {"t": "table", "cw": [30, 30], "rows": [{"c": [{"x": "Head"}], "hd": 1}, {"c": cells, "each": 1}, {"c": [{"img": "javascript:x"}, {"bg": "red"}], "hd": 1}]}
+		out = layout.clean({"blocks": [block]}, "Sales Invoice")
+		table = out["blocks"][0]
+		self.assertEqual((table["cw"], table["rows"][1]["c"][0]["cs"]), ([50, 50], 2))
+		self.assertEqual((table["rows"][2]["c"], table["rows"][2].get("hd")), ([{}, {}], None))
+		html = page(out, make("Sales Invoice"))
+		self.assertIn("1: Steel Pipe 2 inch", html)
+		self.assertIn("5: Pipe Clamp 2 inch", html)
+
+	def test_designs_live_without_the_app(self):
+		from frappe.utils.jinja import validate_template
+
+		for doctype in PROFILES:
+			html = native.template(doctype, layout.sample(doctype))
+			validate_template(html)
+			self.assertNotIn("green_print(", html)
+		packed = native.pack("<p>x</p>", {"doctype": "Quotation", "layouts": []})
+		self.assertEqual(native.unpack(packed)["doctype"], "Quotation")
+		self.assertIsNone(native.unpack(packed + "changed"))
+
+	def test_typed_text_never_becomes_code(self):
+		block = {"t": "text", "x": "{% set a = 1 %}{{ frappe.db.sql(1) }}{# note #}", "lbl": "{{ 1 }}"}
+		html = native.template("Quotation", layout.clean({"blocks": [block, {"t": "terms", "lbl": "{{ frappe.session }}"}]}, "Quotation"))
+		body = html.split("</style>")[0]
+		self.assertNotIn("{{ frappe.db.sql(1) }}<", body)
+		self.assertIn('{{ "{{ frappe.session }}" }}', body)

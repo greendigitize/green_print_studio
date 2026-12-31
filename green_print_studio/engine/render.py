@@ -8,14 +8,17 @@ import os
 import frappe
 from frappe.utils import cint, cstr, flt
 
-from green_print_studio.engine import codes, qr, style
+from green_print_studio.engine import codes, qr, style, table
 from green_print_studio.engine.context import Data, format_value, lines, number
 from green_print_studio.engine.labels import LABELS, bilingual, label
-from green_print_studio.engine.layout import BLOCKS
+from green_print_studio.engine.layout import BLOCKS, is_free
 from green_print_studio.engine.tax import uniform_rate
 
 HEAD = {"co", "title", "logo"}
 PARTY = {"party", "meta"}
+BESIDE_HEAD = HEAD | {"qr", "bar", "field", "text", "gap"}
+PICTURES = {"qr", "logo", "bar"}
+BOX_SPACE = {"boxed": 20, "capsule": 28}  # padding and lines of .box, above and below together
 
 
 class Renderer:
@@ -28,11 +31,19 @@ class Renderer:
 		self.thermal = layout["paper"] == "80mm"
 		self.letter_head = bool(letter_head)
 
+	def when(self, blocks, html):
+		"""Around something that is printed only when one of `blocks` is. Here that is already known."""
+		return html
+
 	def L(self, key, br=False, suffix=""):
 		return label(key, self.lang, br, suffix)
 
 	# ---- body --------------------------------------------------------------------------------
 	def body(self):
+		return f'<div class="gps"><div class="fw">{self.free() if is_free(self.layout) else self.flow()}</div></div>'
+
+	def flow(self):
+		"""Blocks one after the other, two halves side by side."""
 		out, blocks, i = [], self.layout["blocks"], 0
 		groups = []
 		while i < len(blocks):
@@ -51,20 +62,114 @@ class Renderer:
 				continue
 			if group[0]["w"] == "half" and not self.thermal:
 				second = html[1] if len(html) > 1 else ""
-				out.append(f'<table class="gr {css}"><tbody><tr><td class="half"><div class="cell">{html[0]}</div></td><td class="half half2"><div class="cell">{second}</div></td></tr></tbody></table>')
+				out.append(self.when(group, f'<table class="gr {css}"><tbody><tr><td class="half"><div class="cell">{html[0]}</div></td><td class="half half2"><div class="cell">{second}</div></td></tr></tbody></table>'))
 			else:
-				out.append(f'<div class="gr {css}"><div class="cell">{html[0]}</div></div>')
-		return f'<div class="gps">{"".join(out)}</div>'
+				out.append(self.when(group, f'<div class="gr {css}"><div class="cell">{html[0]}</div></div>'))
+		return "".join(out)
 
-	def block(self, b):
+	# ---- free places -------------------------------------------------------------------------
+	# Every block has a place (g). The page is cut into rows, a row into columns, a column into rows again, and the
+	# distances become padding. So the print looks like the screen, and a long items table still pushes down what is
+	# below it and continues on the next page.
+	def free(self):
+		blocks = self.layout["blocks"]
+		groups = _rows(blocks)
+		kinds = [{b["t"] for b in g} for g in groups]
+		start = next((n for n, k in enumerate(kinds) if k & HEAD), None)
+		end = start
+		if start is not None:
+			while end < len(groups) and kinds[end] & HEAD and kinds[end] <= BESIDE_HEAD:
+				end += 1
+		if not start and end:
+			head = [b for g in groups[:end] for b in g]
+			inner = self.stack(groups[:end], 0, 100, 0)
+			html = self.when(head, f'<div class="fhd"><div class="ov"></div>{inner}</div>') if inner else ""
+			return html + self.stack(groups[end:], 0, 100, _bottom(head))
+		return self.stack(groups, 0, 100, 0)
+
+	def stack(self, groups, x0, x1, bottom):
+		out = []
+		for group in groups:
+			html = self.group(group, x0, x1)
+			if html:
+				space = max(min(b["g"]["y"] for b in group) - bottom, 0)
+				out.append(self.when(group, f'<div style="padding-top:{space:.1f}px!important">{html}</div>'))
+			bottom = max(bottom, _bottom(group))
+		return "".join(out)
+
+	def group(self, group, x0, x1):
+		if len(group) == 1:
+			return self.free_block(group[0], x0, x1)
+		columns = _columns(group)
+		if len(columns) == 1:
+			return self.crossed(group, x0, x1)
+		top = min(b["g"]["y"] for b in group)
+		boxes = all(len(c) == 1 and c[0]["t"] in PARTY and c[0]["g"]["y"] - top < 2.5 for c in columns)
+		width, at, cells, some = x1 - x0, x0, [], False
+		for column in columns:
+			left, right = min(b["g"]["x"] for b in column), max(b["g"]["x"] + b["g"]["w"] for b in column)
+			left = max(left, at)
+			if left - at > 0.05:
+				cells.append(f'<td style="width:{(left - at) / width * 100:.3f}%!important"></td>')
+			html = self.block(column[0], "fb", self.min_height(column[0], BOX_SPACE.get(self.layout["design"], 0))) if boxes else self.stack(_rows(column), left, right, top)
+			some = some or bool(html)
+			css = f' class="box{" nb" if cells and left - at <= 0.05 else ""}"' if boxes and html else ""
+			cells.append(f'<td{css} style="width:{(right - left) / width * 100:.3f}%!important">{html}</td>')
+			at = right
+		if x1 - at > 0.05:
+			cells.append(f'<td style="width:{(x1 - at) / width * 100:.3f}%!important"></td>')
+		return f'<table class="gx"><tbody><tr style="page-break-inside:auto!important">{"".join(cells)}</tr></tbody></table>' if some else ""
+
+	def crossed(self, group, x0, x1):
+		"""Blocks that lie across each other, so no clean cut is possible: every block gets its exact place. The one that
+		can grow (items) stays in the normal flow; what starts below it hangs on the lower edge and moves down with it."""
+		top, end = min(b["g"]["y"] for b in group), _bottom(group)
+
+		def grows(b):
+			return 2 if b["t"] == "items" or (b["t"] == "table" and any(r.get("each") for r in b["rows"])) else 1 if b["t"] == "table" else 0
+
+		main = max(group, key=lambda b: (grows(b), b["g"]["h"]))
+		floor = main["g"]["y"] + main["g"]["h"]
+		out = []
+		for b in group:
+			if b is main:
+				continue
+			html = self.block(b, _free_class(b), self.min_height(b))
+			if html:
+				g = b["g"]
+				edge = f"bottom:{end - g['y'] - g['h']:.1f}px" if g["y"] >= floor - 2.5 else f"top:{g['y'] - top:.1f}px"
+				out.append(f'<div style="position:absolute!important;{edge}!important;left:{(g["x"] - x0) / (x1 - x0) * 100:.3f}%!important;width:{g["w"] / (x1 - x0) * 100:.3f}%!important">{html}</div>')
+		html = self.free_block(main, x0, x1)
+		if not html:
+			html = f'<div style="height:{main["g"]["h"]:.1f}px!important"></div>'
+		return f'<div style="position:relative!important;padding:{main["g"]["y"] - top:.1f}px 0 {max(end - floor, 0):.1f}px 0!important">{html}{"".join(out)}</div>'
+
+	def free_block(self, b, x0, x1):
+		left, width = (b["g"]["x"] - x0) / (x1 - x0) * 100, b["g"]["w"] / (x1 - x0) * 100
+		place = "" if left < 0.05 and width > 99.9 else f"margin-left:{max(left, 0):.3f}%!important;width:{min(width, 100):.3f}%!important;"
+		return self.block(b, _free_class(b), place + self.min_height(b))
+
+	def min_height(self, b, less=0):
+		return f"min-height:{max(b['g']['h'] - less, 0):.1f}px!important;" if b.get("fh") and b["t"] not in PICTURES | {"gap", "table"} else ""
+
+	def block(self, b, css="", place=""):
 		html = getattr(self, "b_" + b["t"])(b)
 		if not html and not self.edit:
 			return ""
 		if not html:
 			html = f'<span class="none">{escape_html(frappe._("{0}: empty on this voucher").format(frappe._(BLOCKS[b["t"]])))}</span>'
-		classes = " ".join(c for c in (f"sz-{b['sz']}" if b["sz"] else "", "bold" if b.get("bd") else "") if c)
-		style_ = f' style="text-align:{b["al"]}!important"' if b["al"] else ""
-		edit = f' data-i="{b["id"]}"' if self.edit else ""
+		return self.wrap(b, html, css, place)
+
+	def wrap(self, b, html, css="", place=""):
+		classes = " ".join(c for c in (css, f"sz-{b['sz']}" if b["sz"] else "", "bold" if b.get("bd") else "") if c)
+		align = b["al"]
+		if "g" in b and b["t"] in PICTURES and b["g"]["w"] < 45:
+			# the frame is as wide as the picture: stay flush with the nearer side
+			align = "right" if b["g"]["x"] + b["g"]["w"] > 99 else align if b["t"] == "bar" else ""
+		if align:
+			place += f"text-align:{align}!important"
+		style_ = f' style="{place}"' if place else ""
+		edit = f' data-i="{b["id"]}" data-f="{_free_class(b)}"' if self.edit else ""
 		return f'<div class="{classes}"{style_}{edit}>{html}</div>'
 
 	def caption(self, b, key, suffix=""):
@@ -294,7 +399,7 @@ class Renderer:
 
 	def b_qr(self, b):
 		value = self.data.qr(b.get("f"))
-		size = {"s": 80, "": 104, "l": 140}[b["sz"]]
+		size = b.get("px") or {"s": 80, "": 104, "l": 140}[b["sz"]]
 		if not value:
 			return f'<span class="none">{escape_html(frappe._("QR appears here when Green ZATCA / FBR has issued it"))}</span>' if self.edit else ""
 		if value.startswith(("/files/", "/private/files/", "data:image/")):
@@ -304,7 +409,7 @@ class Renderer:
 				src = qr.qr_print_uri(value, scale=6)
 			except ValueError:
 				return ""
-		return f'<img src="{escape_html(src)}" style="width:{size}px!important;height:{size}px!important" alt="QR">'
+		return f'<img src="{escape_html(src)}" style="width:{size}px!important;height:{size}px!important;max-width:none!important" alt="QR">'
 
 	def b_field(self, b):
 		f = b.get("f")
@@ -343,13 +448,62 @@ class Renderer:
 	def b_bar(self, b):
 		value = cstr(self.doc.get(b.get("f") or "name"))
 		src = qr.barcode_uri(value)
-		return f'<img src="{src}" style="height:34px!important;max-width:240px!important" alt=""><div class="lb">{escape_html(value)}</div>' if src else ""
+		size = f"height:{b['px']}px!important;width:100%!important" if b.get("px") and "g" in b else "height:34px!important;max-width:240px!important"
+		return f'<img src="{src}" style="{size}" alt=""><div class="lb">{escape_html(value)}</div>' if src else ""
 
 	def b_line(self, b):
 		return '<div class="hr"></div>'
 
 	def b_gap(self, b):
-		return '<div style="height:22px!important">&nbsp;</div>'
+		height = b["g"]["h"] if "g" in b else 22
+		return f'<div style="height:{height:g}px!important;font-size:1px!important;line-height:1px!important">&nbsp;</div>'
+
+	def b_table(self, b):
+		def image(cell, line):
+			url = cell["img"]
+			if url == "qr":
+				value = self.data.qr()
+				if not value:
+					return '<span class="none">QR</span>' if self.edit else ""
+				url = value if value.startswith(("/files/", "/private/files/", "data:image/")) else qr.qr_print_uri(value, scale=6)
+			elif url == "logo":
+				url = self.data.company.logo
+			elif url == "item":
+				url = line.get("image") if line else ""
+			if not url:
+				return f'<span class="none">{escape_html(frappe._("Image"))}</span>' if self.edit else ""
+			return f'<img src="{escape_html(inline_image(url))}" style="height:{cell["ih"]}px!important" alt="">'
+
+		color = "#000000" if self.thermal else "#111111" if self.layout["design"] == "mono" else self.layout["color"]
+		return table.render(b, lambda text, line: codes.fill(text, self.data, line), image, self.data.rows(), color, self.edit)
+
+
+def _bottom(blocks):
+	return max((b["g"]["y"] + b["g"]["h"] for b in blocks), default=0)
+
+
+def _cut(blocks, start, size, slack):
+	"""Groups with a clear line between them."""
+	out, end = [], None
+	for b in sorted(blocks, key=lambda b: (b["g"][start], b["g"]["x"])):
+		if end is None or b["g"][start] >= end - slack:
+			out.append([])
+			end = 0
+		out[-1].append(b)
+		end = max(end, b["g"][start] + b["g"][size])
+	return out
+
+
+def _rows(blocks):
+	return _cut(blocks, "y", "h", 2.5)
+
+
+def _columns(blocks):
+	return _cut(blocks, "x", "w", 0.4)
+
+
+def _free_class(b):
+	return "fb fh" if b["t"] in HEAD else "fb box" if b["t"] in PARTY else "fb grow" if b["t"] in ("items", "table", "terms", "text") else "fb"
 
 
 def page(layout, doc, letter_head="", footer="", no_letterhead=False, print_settings=None):
@@ -360,7 +514,8 @@ def page(layout, doc, letter_head="", footer="", no_letterhead=False, print_sett
 	repeat = cint(settings.get("repeat_header_footer")) and layout["paper"] != "80mm"
 	renderer = Renderer(layout, doc, letter_head=letter_head)
 	body = renderer.body()
-	height = 45 + body.count("<br>") * 4 + body.count("<tr") * 5 + body.count('class="gr ') * 3 + body.count("<img") * 28
+	placed = max((b["g"]["y"] + b["g"]["h"] for b in layout["blocks"]), default=0) * 0.2646 if is_free(layout) else 0
+	height = 45 + placed + body.count("<br>") * 4 + body.count("<tr") * 5 + body.count('class="gr ') * 3 + body.count("<img") * 28
 	out = [f"{style.font_link()}<style>{style.css(layout)}\n{style.page_css(layout, bool(repeat and letter_head), height)}</style>"]
 	if letter_head:
 		head = f'<div class="letter-head">{letter_head}</div>'

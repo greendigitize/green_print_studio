@@ -15,7 +15,7 @@ class GreenPrintLayout(Document):
 			frappe.throw(_("Please give the layout a name of 3 to 120 characters, without quotes, brackets, % or slashes."))
 		if self.document_type not in PROFILES:
 			frappe.throw(_("{0} is not available in Green Print Studio").format(self.document_type))
-		if self.is_new() and not self.only_company and frappe.db.exists("Print Format", self.title):
+		if self.is_new() and not self.flags.taking_back and not self.only_company and frappe.db.exists("Print Format", self.title):
 			frappe.throw(_("A Print Format named {0} already exists. Please choose another name.").format(frappe.bold(self.title)))
 		for field in ("draft", "published"):
 			if self.get(field):

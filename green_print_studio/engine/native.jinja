@@ -1,0 +1,102 @@
+{%- macro esc(v) -%}{{ (v if v is defined and v is not none else "")|string|replace("&lt;","<")|replace("&gt;",">")|replace("&amp;","&")|e }}{%- endmacro -%}
+{%- macro txt(v) -%}{{ esc(v)|replace("\n","<br>") }}{%- endmacro -%}
+{%- macro mny(v) -%}{{ frappe.utils.fmt_money((v or 0)|float, precision=P) }}{%- endmacro -%}
+{%- macro num(v) -%}{%- set n = frappe.utils.flt(v, 3) -%}{%- if n == n|int -%}{{ "{:,}".format(n|int) }}{%- else -%}{{ "{:,.3f}".format(n).rstrip("0") }}{%- endif -%}{%- endmacro -%}
+{%- macro pct(v) -%}{{ "{:g}".format((v or 0)|float) }}{%- endmacro -%}
+{#- HTML or text to plain lines; short = street on the first line, the rest together on the second -#}
+{%- macro lns(v, short=0) -%}
+{%- set flat = (v or "")|string|replace("\n","⏎")|replace("<br>","⏎")|replace("<br/>","⏎")|replace("<br />","⏎")|replace("</p>","⏎")|replace("</div>","⏎")|replace("</li>","⏎") -%}
+{%- set out = [] -%}
+{%- for part in (flat|striptags|string).split("⏎") -%}{%- set part = part.strip(" ,\t\r") -%}{%- if part -%}{%- set _x = out.append(part) -%}{%- endif -%}{%- endfor -%}
+{%- if short and out|length > 2 -%}{{ esc(out[0]) }}<br>{{ esc(out[1:]|join(", ")) }}{%- else -%}{%- for part in out -%}{{ esc(part) }}{{ "" if loop.last else "<br>" }}{%- endfor -%}{%- endif -%}
+{%- endmacro -%}
+{#- any field value, by field type -#}
+{%- macro fv(v, k="") -%}
+{%- if v is defined and v is not none and v != "" -%}
+{%- if k == "Currency" -%}{{ mny(v) }}{%- elif k in ("Float", "Int") -%}{{ num(v) }}{%- elif k == "Percent" -%}{{ pct(v) }}%
+{%- elif k == "Date" -%}{{ frappe.utils.formatdate(v) }}{%- elif k == "Datetime" -%}{{ frappe.utils.format_datetime(v) }}{%- elif k == "Time" -%}{{ (v|string).split(".")[0] }}
+{%- elif k == "Check" -%}{{ "Yes" if v|int else "No" }}{%- elif k in ("Text Editor", "HTML Editor", "Small Text", "Text", "Long Text") -%}{{ lns(v) }}{%- else -%}{{ txt(v) }}{%- endif -%}
+{%- endif -%}
+{%- endmacro -%}
+{%- macro address_of(dt, nm) -%}
+{%- if dt and nm -%}
+{%- set links = frappe.get_all("Dynamic Link", filters={"link_doctype": dt, "link_name": nm, "parenttype": "Address"}, fields=["parent"]) -%}
+{%- if links -%}
+{%- for a in frappe.get_all("Address", filters={"name": ["in", links|map(attribute="parent")|list], "disabled": 0}, fields=["address_line1", "address_line2", "city", "state", "pincode", "country"], order_by="is_primary_address desc, creation asc", limit_page_length=1) -%}
+{%- for f in ("address_line1", "address_line2", "city", "state", "pincode", "country") -%}{%- if a.get(f) -%}{{ a.get(f)|e }}<br>{%- endif -%}{%- endfor -%}
+{%- endfor -%}{%- endif -%}{%- endif -%}
+{%- endmacro -%}
+{%- macro account_of(a) -%}{%- if a -%}{{ frappe.db.get_value("Account", a, "account_name") or a }}{%- endif -%}{%- endmacro -%}
+{#- amount in Arabic words -#}
+{%- macro ar3(n) -%}
+{%- set h = n // 100 -%}{%- set r = n % 100 -%}{%- set w = [] -%}
+{%- if h -%}{%- set _x = w.append(AR.h[h]) -%}{%- endif -%}
+{%- if r and r < 20 -%}{%- set _x = w.append(AR.u[r]) -%}{%- elif r -%}{%- if r % 10 -%}{%- set _x = w.append(AR.u[r % 10]) -%}{%- endif -%}{%- set _x = w.append(AR.t[r // 10]) -%}{%- endif -%}
+{{ w|join(" و") }}
+{%- endmacro -%}
+{%- macro arn(n) -%}
+{%- if not n -%}صفر{%- else -%}
+{%- set parts = [] -%}
+{%- for s in range(6) -%}{%- set t = (n // (1000 ** s)) % 1000 -%}
+{%- if t -%}{%- set _x = parts.insert(0, ar3(t) if not s else AR.one[s] if t == 1 else AR.two[s] if t == 2 else ar3(t) ~ " " ~ (AR.many[s] if t <= 10 else AR.one[s])) -%}{%- endif -%}
+{%- endfor -%}{{ parts|join(" و") }}{%- endif -%}
+{%- endmacro -%}
+{%- macro arw(amount, cur) -%}
+{%- set m = AR.money.get(cur, [cur or "", "", 100]) -%}{%- set units = ((amount or 0)|float|abs * m[2])|round|int -%}{%- set f = units % m[2] -%}
+{{ arn(units // m[2]) }} {{ m[0] }}{%- if f %} و{{ arn(f) if m[1] else f ~ "/" ~ m[2] }} {{ m[1] }}{%- endif %} فقط
+{%- endmacro -%}
+{#- Code 128 -#}
+{%- macro bars(v) -%}
+{%- set codes = [104] -%}{%- set ok = namespace(yes=v|length > 0, sum=104) -%}
+{%- for c in v -%}{%- set at = B128.ascii.find(c) -%}{%- if at < 0 -%}{%- set ok.yes = false -%}{%- else -%}{%- set _x = codes.append(at) -%}{%- set ok.sum = ok.sum + at * loop.index -%}{%- endif -%}{%- endfor -%}
+{%- if ok.yes -%}
+{%- set _x = codes.extend([ok.sum % 103, 106]) -%}{%- set x = namespace(at=10) -%}{%- set path = [] -%}
+{%- for c in codes -%}{%- for w in B128.wide[c] -%}{%- if loop.index0 % 2 == 0 -%}{%- set _x = path.append("M" ~ x.at ~ " 0h" ~ w ~ "v30h-" ~ w ~ "z") -%}{%- endif -%}{%- set x.at = x.at + w|int -%}{%- endfor -%}{%- endfor -%}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{ x.at + 10 }} 30" preserveAspectRatio="none" shape-rendering="crispEdges" style="§"><path fill="#000" d="{{ path|join }}"/></svg>
+{%- endif -%}
+{%- endmacro -%}
+{#- QR code: byte mode, error correction L, versions 1 to 30, mask 0 -#}
+{%- macro qrc(text, px) -%}
+{%- set data = text.encode("utf-8")|list -%}{%- set q = namespace(v=0, cap=0, r=0, i=0, up=true) -%}
+{%- for v in range(1, 31) -%}{%- if not q.v -%}{%- set t = QR.ecc[v] -%}{%- set cap = t[1] * t[2] + t[3] * t[4] -%}{%- if cap * 8 >= 4 + (16 if v >= 10 else 8) + 8 * data|length -%}{%- set q.v = v -%}{%- set q.cap = cap -%}{%- endif -%}{%- endif -%}{%- endfor -%}
+{%- if q.v -%}
+{%- set t = QR.ecc[q.v] -%}{%- set n = 17 + 4 * q.v -%}{%- set L = data|length -%}{%- set EXP = QR.exp -%}{%- set LOG = QR.log -%}{%- set X = QR.xor -%}
+{%- set nib = [4] -%}{%- if q.v >= 10 -%}{%- set _x = nib.extend([L // 4096, (L // 256) % 16]) -%}{%- endif -%}{%- set _x = nib.extend([(L // 16) % 16, L % 16]) -%}
+{%- for b in data -%}{%- set _x = nib.append(b // 16) -%}{%- set _x = nib.append(b % 16) -%}{%- endfor -%}{%- set _x = nib.append(0) -%}
+{%- set words = [] -%}{%- for p in nib|batch(2) -%}{%- set _x = words.append(p[0] * 16 + p[1]) -%}{%- endfor -%}
+{%- for k in range(q.cap - words|length) -%}{%- set _x = words.append(17 if k % 2 else 236) -%}{%- endfor -%}
+{%- set blocks = [] -%}{%- set ecs = [] -%}{%- set gen = QR.gen[t[0]|string] -%}
+{%- for size in [t[2]] * t[1] + [t[4]] * t[3] -%}
+{%- set part = words[q.r:q.r + size] -%}{%- set q.r = q.r + size -%}{%- set _x = blocks.append(part) -%}
+{%- set hold = namespace(rem=[0] * t[0]) -%}
+{%- for b in part -%}{%- set f = X[(b // 16) * 16 + hold.rem[0] // 16] * 16 + X[(b % 16) * 16 + hold.rem[0] % 16] -%}
+{%- if f -%}{%- set lf = LOG[f] -%}{%- set new = [] -%}{%- set old = hold.rem[1:] + [0] -%}
+{%- for g in gen -%}{%- set a = old[loop.index0] -%}{%- set c = EXP[(g + lf) % 255] -%}{%- set _x = new.append(X[(a // 16) * 16 + c // 16] * 16 + X[(a % 16) * 16 + c % 16]) -%}{%- endfor -%}
+{%- set hold.rem = new -%}{%- else -%}{%- set hold.rem = hold.rem[1:] + [0] -%}{%- endif -%}{%- endfor -%}
+{%- set _x = ecs.append(hold.rem) -%}{%- endfor -%}
+{%- set bits = [] -%}
+{%- for i in range([t[2], t[4]]|max) -%}{%- for b in blocks -%}{%- if i < b|length -%}{%- set _x = bits.append("{:08b}".format(b[i])) -%}{%- endif -%}{%- endfor -%}{%- endfor -%}
+{%- for i in range(t[0]) -%}{%- for e in ecs -%}{%- set _x = bits.append("{:08b}".format(e[i])) -%}{%- endfor -%}{%- endfor -%}
+{%- set bits = bits|join -%}{%- set total = bits|length -%}{%- set m = {} -%}
+{%- for i in range(n) -%}{%- set _x = m.update({1200 + i: 1 - i % 2, i * 200 + 6: 1 - i % 2}) -%}{%- endfor -%}
+{%- for o in ((0, 0), (0, n - 7), (n - 7, 0)) -%}{%- for dr in range(-1, 8) -%}{%- for dc in range(-1, 8) -%}{%- set r = o[0] + dr -%}{%- set c = o[1] + dc -%}
+{%- if 0 <= r < n and 0 <= c < n -%}{%- set d = [(dr - 3)|abs, (dc - 3)|abs]|max -%}{%- set _x = m.update({r * 200 + c: 1 if d in (0, 1, 3) else 0}) -%}{%- endif -%}{%- endfor -%}{%- endfor -%}{%- endfor -%}
+{%- set pos = QR.align[q.v] -%}
+{%- for r0 in pos -%}{%- for c0 in pos -%}{%- if not ((r0 == 6 and c0 in (6, pos[-1])) or (c0 == 6 and r0 == pos[-1])) -%}
+{%- for dr in range(-2, 3) -%}{%- for dc in range(-2, 3) -%}{%- set _x = m.update({(r0 + dr) * 200 + c0 + dc: 0 if [dr|abs, dc|abs]|max == 1 else 1}) -%}{%- endfor -%}{%- endfor -%}{%- endif -%}{%- endfor -%}{%- endfor -%}
+{%- set F = QR.format -%}
+{%- for i in range(6) -%}{%- set _x = m.update({i * 200 + 8: F[i]}) -%}{%- endfor -%}{%- set _x = m.update({1408: F[6], 1608: F[7], 1607: F[8]}) -%}
+{%- for i in range(9, 15) -%}{%- set _x = m.update({1614 - i: F[i]}) -%}{%- endfor -%}{%- for i in range(8) -%}{%- set _x = m.update({1600 + n - 1 - i: F[i]}) -%}{%- endfor -%}
+{%- for i in range(8, 15) -%}{%- set _x = m.update({(n - 15 + i) * 200 + 8: F[i]}) -%}{%- endfor -%}{%- set _x = m.update({(n - 8) * 200 + 8: 1}) -%}
+{%- if q.v >= 7 -%}{%- for i in range(18) -%}{%- set b = QR.info[q.v][i] -%}{%- set _x = m.update({(i // 3) * 200 + i % 3 + n - 11: b, (i % 3 + n - 11) * 200 + i // 3: b}) -%}{%- endfor -%}{%- endif -%}
+{%- for k in range((n - 1) // 2) -%}{%- set c = n - 1 - 2 * k -%}{%- set c = c if c > 6 else c - 1 -%}
+{%- for j in range(n) -%}{%- set r = j if k % 2 else n - 1 - j -%}
+{%- for cc in (c, c - 1) -%}{%- if (r * 200 + cc) not in m -%}{%- set b = bits[q.i]|int if q.i < total else 0 -%}{%- set q.i = q.i + 1 -%}{%- set _x = m.update({r * 200 + cc: 1 - b if (r + cc) % 2 == 0 else b}) -%}{%- endif -%}{%- endfor -%}{%- endfor -%}{%- endfor -%}
+{%- set path = [] -%}{%- set run = namespace(at=-1) -%}
+{%- for r in range(n) -%}{%- set run.at = -1 -%}{%- for c in range(n + 1) -%}{%- set on = c < n and m[r * 200 + c] -%}
+{%- if on and run.at < 0 -%}{%- set run.at = c -%}{%- elif not on and run.at >= 0 -%}{%- set _x = path.append("M" ~ (run.at + 2) ~ " " ~ (r + 2) ~ "h" ~ (c - run.at) ~ "v1.04h-" ~ (c - run.at) ~ "z") -%}{%- set run.at = -1 -%}{%- endif -%}{%- endfor -%}{%- endfor -%}
+<svg xmlns="http://www.w3.org/2000/svg" width="{{ px }}" height="{{ px }}" viewBox="0 0 {{ n + 4 }} {{ n + 4 }}" shape-rendering="crispEdges"><rect width="{{ n + 4 }}" height="{{ n + 4 }}" fill="#fff"/><path fill="#000" d="{{ path|join }}"/></svg>
+{%- endif -%}
+{%- endmacro -%}
+{#- a QR value can be a picture (older apps) or the text of the code -#}
+{%- macro qrv(v, px) -%}{%- set v = (v or "")|string -%}{%- if v[:7] == "/files/" or v[:15] == "/private/files/" or v[:11] == "data:image/" -%}<img src="{{ v|e }}" style="width:{{ px }}px!important;height:{{ px }}px!important;max-width:none!important" alt="QR">{%- elif v -%}{{ qrc(v, px) }}{%- endif -%}{%- endmacro -%}

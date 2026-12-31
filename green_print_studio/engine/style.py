@@ -86,6 +86,14 @@ BASE = """
 .gps .sz-s{font-size:.86em}.gps .sz-l{font-size:1.18em}
 .gps .sz-s .co,.gps .sz-s .ti{font-size:16px}.gps .sz-l .co,.gps .sz-l .ti{font-size:27px}
 .gps .bold{font-weight:700}
+.gps .fw,.gps .fb,.gps .fhd{position:relative}
+.gps .fb:before,.gps .fb:after{content:"";display:table}
+.gps table.gx{table-layout:fixed;border-collapse:separate;border-spacing:0}
+.gps table.tb{table-layout:fixed;border-collapse:collapse}
+.gps .fh{padding-bottom:12px}
+.gps .fb,.gps .fhd{page-break-inside:avoid}
+.gps .grow{page-break-inside:auto}
+.gps .ov{position:absolute;top:0;right:0;bottom:0;left:0;border-bottom:2px solid $A;pointer-events:none}
 """
 
 DESIGN = {
@@ -102,33 +110,48 @@ DESIGN = {
 .gps .to td{padding:3px 6px}
 .gps .to .g td{font-size:12px;padding:5px 6px}
 .gps .sg{margin-top:26px}.gps .sg .ln{font-size:9.5px}
+.gps .fh{padding-bottom:9px}
 """,
 	"band": """
 .gps .hd{background:$A;color:$O;border:0;padding:0}
 .gps .hd .lb,.gps .hd .ti{color:$O}
 .gps .hd .cell{padding:16px 18px}
+.gps .fhd{background:$A;color:$O}
+.gps .fhd .lb,.gps .fhd .ti{color:$O}
+.gps .fh{padding:16px 18px}
+.gps .ov{border:0}
 .gps .it th{background:$A;color:$O}
 """,
 	"boxed": """
 .gps .hd{border:1px solid $A;padding:0}
 .gps .hd .cell{padding:11px 12px}
 .gps table.pty td.half{border:1px solid $A;padding:9px 11px}
+.gps .fh{padding:12px 13px}
+.gps .ov{border:1px solid $A}
+.gps .box{border:1px solid $A;padding:9px 11px}
+.gps td.box.nb{border-left:0}
 .gps .it td,.gps .it th,.gps .to td{border:1px solid $A}
 """,
 	"sidebar": """
 .gps{border-left:20px solid $A;padding-left:20px}
 .gps .hd{border:0}
+.gps .fh{padding-bottom:10px}
+.gps .ov{border:0}
 .gps .it th{background:none;color:$A}
 """,
 	"executive": """
 .gps{font-family:Georgia,'Times New Roman','Liberation Serif','GPS Arabic','GPS SAR',serif}
 .gps .hd{border-bottom:4px double $A}
+.gps .ov{border-bottom:4px double $A}
 .gps .ti{font-weight:400;font-size:25px}
 .gps .it th{background:none;border-top:1px solid $A}
 .gps .to .g td{background:none;color:$A;border-top:4px double $A}
 """,
 	"capsule": """
 .gps .hd{border:0}
+.gps .fh{padding-bottom:10px}
+.gps .ov{border:0}
+.gps .box{background:$T;padding:11px 15px;border:3px solid #ffffff;border-radius:14px}
 .gps .tt{display:inline-block;background:$A;color:$O;border-radius:20px;padding:6px 20px;font-size:17px}
 .gps table.pty td.half{background:$T;padding:11px 15px;border:3px solid #ffffff;border-radius:14px}
 .gps .it th{background:$A;color:$O;border:0}
@@ -147,6 +170,8 @@ THERMAL = """
 .gps .gr{margin-bottom:7px}
 .gps .co{font-size:15px}.gps .co2{font-size:13px}.gps .ti{font-size:14px}
 .gps .hd{border-bottom:1px dashed #000;padding-bottom:6px}
+.gps .fh{padding-bottom:7px}
+.gps .ov{border-bottom:1px dashed #000}
 .gps .lb,.gps .ds{color:#000;font-size:10px}
 .gps .it td,.gps .it th{padding:3px 0;border-bottom:1px dashed #888;background:none;color:#000}
 .gps .to td{padding:2px 0}

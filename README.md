@@ -8,7 +8,10 @@ Drag and drop print designer for ERPNext. Start from a ready design, move the bl
 
 ## Features
 
-- **Drag and drop**: company, title, party, items table, totals, words, bank, QR, barcode, signatures, own text and any field, full or half width, with undo and redo
+- **Free placement**: drag company, title, party, items, totals, words, bank, QR, barcode, signatures, own text or any field to any place on the paper; dropped on another block the two swap, everything else stays where it is
+- **Free size**: pull the corners of any block, or type width and height in mm
+- **Table like in a word processor**: any number of rows and columns, merge and split, borders, colors, row heights and column widths by mouse, text or codes in every cell, images, logo and QR in a cell, paste from Excel, one row that repeats for every item, headings on every page
+- **Back, Save, Forward and Reset**: nothing changes until you save, and Reset brings the original design back
 - **8 ready designs**: Compact, Classic, Band, Boxed, Sidebar, Executive, Capsule and Mono, in any color, plus 80mm thermal receipt
 - **12 documents**: Quotation, Sales Order, Delivery Note, Sales Invoice, POS Invoice, Request for Quotation, Supplier Quotation, Purchase Order, Purchase Receipt, Purchase Invoice, Payment Entry and Journal Entry
 - **English, English + Arabic, English + Urdu**, with the amount in Arabic words
@@ -24,7 +27,7 @@ Drag and drop print designer for ERPNext. Start from a ready design, move the bl
 - Another app's default print (for example Green ZATCA) is left as it is
 - Long invoices repeat the table heading on every page
 - Fonts travel inside the print, so Arabic and Urdu look right in every PDF
-- Uninstalling gives your earlier default prints back
+- Your designs are yours: when the app is removed, every design stays in ERPNext as a complete Print Format of its own and keeps printing; install the app again and they open in the Studio again
 
 ## Installation
 

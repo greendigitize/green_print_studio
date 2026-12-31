@@ -66,6 +66,176 @@ class GreenWorkspaceList {
 	}
 }
 
+// What the Table block can do with its rows, columns and cells. `s` is the selected range {r, c, r2, c2}.
+const GreenTable = {
+	look: ["al", "va", "bd", "it", "un", "sz", "fg", "bg", "nb"],
+
+	make(rows, cols) {
+		return { cw: Array(cols).fill(100 / cols), rows: Array.from({ length: rows }, () => ({ h: 24, c: Array.from({ length: cols }, () => ({})) })), bw: 1, bc: "", pad: 4 };
+	},
+
+	owners(b) {
+		const own = b.rows.map((row) => row.c.map(() => null));
+		b.rows.forEach((row, r) =>
+			row.c.forEach((cell, c) => {
+				if (own[r][c]) return;
+				for (let i = r; i < Math.min(b.rows.length, r + (cell.rs || 1)); i++) for (let j = c; j < Math.min(row.c.length, c + (cell.cs || 1)); j++) own[i][j] = [r, c];
+			})
+		);
+		return own;
+	},
+
+	// the range grows until no merged cell is cut through
+	range(b, s) {
+		const max_r = b.rows.length - 1;
+		const max_c = b.cw.length - 1;
+		const clamp = (v, m) => Math.max(0, Math.min(m, v));
+		const out = { r: clamp(Math.min(s.r, s.r2), max_r), c: clamp(Math.min(s.c, s.c2), max_c), r2: clamp(Math.max(s.r, s.r2), max_r), c2: clamp(Math.max(s.c, s.c2), max_c) };
+		const own = this.owners(b);
+		for (let again = true; again; ) {
+			again = false;
+			for (let i = out.r; i <= out.r2; i++)
+				for (let j = out.c; j <= out.c2; j++) {
+					const [r, c] = own[i][j];
+					const cell = b.rows[r].c[c];
+					const r2 = r + (cell.rs || 1) - 1;
+					const c2 = c + (cell.cs || 1) - 1;
+					if (r < out.r || c < out.c || r2 > out.r2 || c2 > out.c2) {
+						Object.assign(out, { r: Math.min(r, out.r), c: Math.min(c, out.c), r2: Math.max(r2, out.r2), c2: Math.max(c2, out.c2) });
+						again = true;
+					}
+				}
+		}
+		return out;
+	},
+
+	cells(b, s) {
+		const g = this.range(b, s);
+		const own = this.owners(b);
+		const out = [];
+		for (let i = g.r; i <= g.r2; i++) for (let j = g.c; j <= g.c2; j++) if (own[i][j][0] === i && own[i][j][1] === j) out.push(b.rows[i].c[j]);
+		return out;
+	},
+
+	each_owner(b, fn) {
+		const own = this.owners(b);
+		b.rows.forEach((row, r) => row.c.forEach((cell, c) => own[r][c][0] === r && own[r][c][1] === c && fn(cell, r, c)));
+	},
+
+	styled(cell) {
+		return Object.fromEntries(this.look.filter((k) => cell && cell[k]).map((k) => [k, cell[k]]));
+	},
+
+	add_row(b, at, like) {
+		this.each_owner(b, (cell, r) => r < at && r + (cell.rs || 1) > at && cell.rs++);
+		const row = { h: b.rows[like].h, c: b.rows[like].c.map((c) => this.styled(c)) };
+		if (b.rows[at] && b.rows[at].hd) row.hd = 1;
+		b.rows.splice(at, 0, row);
+	},
+
+	add_col(b, at, like) {
+		this.each_owner(b, (cell, r, c) => c < at && c + (cell.cs || 1) > at && cell.cs++);
+		b.rows.forEach((row) => row.c.splice(at, 0, this.styled(row.c[like])));
+		b.cw.splice(at, 0, b.cw[like]);
+		this.even(b);
+	},
+
+	even(b) {
+		const sum = b.cw.reduce((a, w) => a + w, 0);
+		b.cw = b.cw.map((w) => (w * 100) / sum);
+	},
+
+	drop_rows(b, from, to) {
+		for (let r = to; r >= from; r--) {
+			this.each_owner(b, (cell, i, c) => {
+				if (!(cell.rs > 1) || i > r || i + cell.rs <= r) return;
+				if (i === r) b.rows[r + 1].c[c] = Object.assign({}, cell, { rs: cell.rs - 1 });
+				else cell.rs--;
+			});
+			b.rows.splice(r, 1);
+		}
+	},
+
+	drop_cols(b, from, to) {
+		for (let k = to; k >= from; k--) {
+			this.each_owner(b, (cell, r, c) => {
+				if (!(cell.cs > 1) || c > k || c + cell.cs <= k) return;
+				if (c === k) b.rows[r].c[k + 1] = Object.assign({}, cell, { cs: cell.cs - 1 });
+				else cell.cs--;
+			});
+			b.rows.forEach((row) => row.c.splice(k, 1));
+			b.cw.splice(k, 1);
+		}
+		this.even(b);
+	},
+
+	merge(b, s) {
+		const g = this.range(b, s);
+		const list = this.cells(b, s);
+		const first = b.rows[g.r].c[g.c];
+		const text = list.map((c) => c.x).filter(Boolean).join("\n");
+		const picture = list.find((c) => c.img);
+		if (picture && picture !== first) Object.assign(first, { img: picture.img, ih: picture.ih });
+		for (let i = g.r; i <= g.r2; i++) for (let j = g.c; j <= g.c2; j++) if (i !== g.r || j !== g.c) b.rows[i].c[j] = this.styled(b.rows[i].c[j]);
+		first.x = text;
+		first.cs = g.c2 - g.c + 1;
+		first.rs = g.r2 - g.r + 1;
+	},
+
+	split(b, s) {
+		this.cells(b, s).forEach((c) => {
+			delete c.cs;
+			delete c.rs;
+		});
+	},
+
+	// a line belongs to the two cells beside it, so both are told
+	border(b, s, sides, on) {
+		const g = this.range(b, s);
+		const own = this.owners(b);
+		const set = (r, c, side) => {
+			if (!own[r] || !own[r][c]) return;
+			const cell = b.rows[own[r][c][0]].c[own[r][c][1]];
+			cell.nb = [...new Set((cell.nb || "") + side)].filter((x) => !on || x !== side).join("");
+		};
+		for (let i = g.r; i <= g.r2; i++)
+			for (let j = g.c; j <= g.c2; j++) {
+				const all = sides === "all";
+				if (all || (sides === "t" && i === g.r)) set(i, j, "t"), on && set(i - 1, j, "b");
+				if (all || (sides === "b" && i === g.r2)) set(i, j, "b"), on && set(i + 1, j, "t");
+				if (all || (sides === "l" && j === g.c)) set(i, j, "l"), on && set(i, j - 1, "r");
+				if (all || (sides === "r" && j === g.c2)) set(i, j, "r"), on && set(i, j + 1, "l");
+			}
+	},
+
+	// tab separated text, the way Excel puts it on the clipboard
+	paste(b, r, c, text) {
+		const lines = text.replace(/\r/g, "").replace(/\n$/, "").split("\n").map((l) => l.split("\t"));
+		while (b.rows.length < Math.min(60, r + lines.length)) this.add_row(b, b.rows.length, b.rows.length - 1);
+		while (b.cw.length < Math.min(20, c + Math.max(...lines.map((l) => l.length)))) this.add_col(b, b.cw.length, b.cw.length - 1);
+		lines.forEach((l, i) => l.forEach((x, j) => b.rows[r + i] && b.rows[r + i].c[c + j] && (b.rows[r + i].c[c + j].x = x.trim())));
+	},
+
+	invoice(kind, color) {
+		const head = (x, al) => ({ x, al, bd: 1, bg: color, fg: "#ffffff", va: "middle" });
+		const row = (c, extra) => Object.assign({ h: 24, c }, extra);
+		if (kind === "ledger" || kind === "qty") {
+			const cols = kind === "qty"
+				? [["#", "{{ item.line_no }}", "", 6], ["Item", "{{ item.item_name }}", "", 58], ["Qty", "{{ item.qty }}", "right", 18], ["UOM", "{{ item.uom }}", "", 18]]
+				: [["Account", "{{ item.account }}", "", 30], ["Description", "{{ item.description }}", "", 34], ["Debit", "{{ item.debit }}", "right", 18], ["Credit", "{{ item.credit }}", "right", 18]];
+			return { cw: cols.map((c) => c[3]), bw: 1, bc: "", pad: 4, rows: [row(cols.map((c) => head(c[0], c[2])), { hd: 1 }), row(cols.map((c) => ({ x: c[1], al: c[2] })), { each: 1 })] };
+		}
+		const cols = [["#", "line_no", "", 5], ["Item", "item_name", "", 35], ["Qty", "qty", "right", 9], ["UOM", "uom", "", 10], ["Rate", "rate", "right", 12], ["VAT", "vat_amount", "right", 13], ["Amount", "amount", "right", 16]];
+		const total = (label, code, last) => row([Object.assign({ x: label, al: "right", cs: 5, bd: last }, last && { bg: color, fg: "#ffffff" }), {}, {}, {}, {}, Object.assign({ x: `{{ ${code} }}`, al: "right", cs: 2, bd: 1 }, last && { bg: color, fg: "#ffffff" }), {}]);
+		return {
+			cw: cols.map((c) => c[3]), bw: 1, bc: "", pad: 4,
+			rows: [row(cols.map((c) => head(c[0], c[2])), { hd: 1 }), row(cols.map((c) => ({ x: `{{ item.${c[1]} }}`, al: c[2] })), { each: 1 }), total("Total before VAT", "net_total"), total("VAT", "total_tax"), total("Total {{ currency }}", "grand_total", 1)],
+		};
+	},
+};
+
+const GREEN_PICTURES = ["qr", "logo", "bar"];
+
 class GreenPrintStudio {
 	constructor(wrapper, page) {
 		this.page = page;
@@ -113,19 +283,22 @@ class GreenPrintStudio {
 
 	remember() {
 		this.undo.push(JSON.stringify(this.layout));
-		if (this.undo.length > 80) this.undo.shift();
+		if (this.undo.length > 100) this.undo.shift();
 		this.redo = [];
-		this.set_dirty(true);
+		// from here on the places are the ones seen on the screen
+		if (this.is_free() && !this.pending) this.put(this.measure());
 	}
 
 	set_dirty(value) {
 		this.dirty = value;
+		this.$("[data-a=save]").toggleClass("on", !!value);
 		const status = this.info ? this.info.status : "";
 		const text = value ? __("Not saved") : __(status || "Draft");
 		this.page.set_indicator(text, value ? "orange" : status === "Published" ? "green" : "blue");
 	}
 
 	change(fn, options) {
+		this.close_editor();
 		this.remember();
 		fn(this.layout);
 		this.refresh(options);
@@ -141,8 +314,6 @@ class GreenPrintStudio {
 				<label>${__("Language")}<select data-k="lang">${opt([["", "English"], ["ar", "English + Arabic"], ["ur", "English + Urdu"]])}</select></label>
 				<label>${__("Paper")}<select data-k="paper">${opt([["A4", "A4"], ["80mm", __("80mm thermal")]])}</select></label>
 				<div><label>${__("Preview with")}</label><div class="gpst-voucher"></div></div>
-				<button class="btn btn-default btn-sm" data-a="undo">${__("Undo")}</button>
-				<button class="btn btn-default btn-sm" data-a="redo">${__("Redo")}</button>
 				<div class="gpst-tabs"><button data-tab="design" class="on">${__("Design")}</button><button data-tab="codes">${__("Code List")}</button></div>
 			</div>
 			<div data-view="design">
@@ -152,8 +323,15 @@ class GreenPrintStudio {
 				<div class="gpst-work">
 					<div class="gpst-pane gpst-pal"><h5>${__("Blocks")}</h5>${Object.entries(this.boot.blocks)
 						.map(([k, l]) => `<button data-t="${k}">${this.esc(__(l))}</button>`)
-						.join("")}<p>${__("Drag a block onto the paper, or click it to add it.")}</p></div>
-					<div class="gpst-desk"><div class="gpst-fit"><div class="gpst-paper"></div></div></div>
+						.join("")}<p>${__("Drag a block to any place on the paper, or click it to add it. Then pull its corners to change the size.")}</p></div>
+					<div class="gpst-desk"><div class="gpst-fit"><div class="gpst-paper"></div></div>
+						<div class="gpst-tool">
+							<button data-a="undo" title="${__("Back")} (Ctrl+Z)" aria-label="${__("Back")}"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+							<button data-a="save" title="${__("Save")} (Ctrl+S)">${__("Save")}</button>
+							<button data-a="redo" title="${__("Forward")} (Ctrl+Y)" aria-label="${__("Forward")}"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+							<i></i>
+							<button data-a="reset" title="${__("The design as it was after the installation")}">${__("Reset")}</button>
+						</div></div>
 					<div class="gpst-pane gpst-ins"></div>
 				</div>
 			</div>
@@ -162,6 +340,8 @@ class GreenPrintStudio {
 		this.ghost = $('<div class="gpst-ghost"></div>').appendTo(document.body);
 		this.paper = this.$(".gpst-paper")[0];
 		this.shadow = this.paper.attachShadow({ mode: "open" });
+		// new sizes are tried out here first, so the visible paper does not jump
+		this.trial = $('<div class="gpst-trial"></div>').appendTo(this.root)[0].attachShadow({ mode: "open" });
 
 		this.voucher = frappe.ui.form.make_control({
 			parent: this.$(".gpst-voucher"),
@@ -182,15 +362,14 @@ class GreenPrintStudio {
 		});
 
 		this.page.set_primary_action(__("Publish"), () => this.publish());
-		this.page.set_secondary_action(__("Save Draft"), () => this.save());
 		const menu = [
 			[__("Test PDF"), () => this.test_pdf()],
 			[__("Use as Default Print"), () => this.set_default()],
 			[__("New Layout"), () => this.create()],
 			[__("Copy this Layout"), () => this.create(true)],
+			[__("Save as ERPNext Print Format"), () => this.save_native()],
 			[__("Page Margins"), () => this.margins()],
 			[__("Older Versions"), () => this.versions()],
-			[__("Reset to Sample"), () => this.apply_sample(this.layout.design)],
 			[__("Delete Layout"), () => this.remove()],
 		];
 		menu.forEach(([label, fn]) => this.page.add_menu_item(label, fn));
@@ -206,11 +385,18 @@ class GreenPrintStudio {
 			const value = e.target.value;
 			if (key === "doctype") this.leave(() => this.open(value), () => (e.target.value = this.doctype));
 			else if (key === "name") this.leave(() => this.load(value), () => (e.target.value = this.name));
-			else this.change((l) => (l[key] = value));
+			else
+				this.change((l) => {
+					l[key] = value;
+					// another paper width: the blocks follow each other again until they are placed anew
+					if (key === "paper") l.blocks.forEach((b) => b.g && ((b.w = b.g.w <= 60 ? "half" : "full"), delete b.g, delete b.fh));
+				});
 		});
 		root.on("click", "[data-tab]", (e) => this.tab(e.currentTarget.dataset.tab));
 		root.on("click", "[data-a=undo]", () => this.step(this.undo, this.redo));
 		root.on("click", "[data-a=redo]", () => this.step(this.redo, this.undo));
+		root.on("click", "[data-a=save]", () => this.save());
+		root.on("click", "[data-a=reset]", () => this.reset());
 		root.on("click", "[data-design]", (e) => this.apply_sample(e.currentTarget.dataset.design));
 		root.on("click", "[data-t]", (e) => {
 			if (this.swallow) return;
@@ -219,15 +405,64 @@ class GreenPrintStudio {
 		this.bind_inspector();
 		this.bind_drag();
 		this.bind_codes();
-		$(document).on("keydown.gpst", (e) => {
-			if (frappe.get_route()[0] !== "green-print-studio" || $(e.target).is("input,textarea,select")) return;
-			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-				e.preventDefault();
-				e.shiftKey ? this.step(this.redo, this.undo) : this.step(this.undo, this.redo);
-			} else if (e.key === "Delete" && this.block()) {
-				this.change((l) => (l.blocks = l.blocks.filter((b) => b.id !== this.sel)));
+		$(document).on("keydown.gpst", (e) => this.key(e));
+		$(document).on("copy.gpst paste.gpst", (e) => this.clipboard(e.originalEvent));
+	}
+
+	here(e) {
+		const at = (e.composedPath && e.composedPath()[0]) || e.target;
+		return frappe.get_route()[0] === "green-print-studio" && this.layout && this.view !== "codes" && !window.cur_dialog?.display && !$(at).is("input,textarea,select,[contenteditable]");
+	}
+
+	key(e) {
+		const o = e.originalEvent;
+		const ctrl = e.ctrlKey || e.metaKey;
+		const key = (e.key || "").toLowerCase();
+		const done = () => (e.preventDefault(), e.stopPropagation());
+		if (frappe.get_route()[0] !== "green-print-studio" || !this.layout) return;
+		if (ctrl && key === "s" && !window.cur_dialog?.display) {
+			done();
+			this.close_editor(true);
+			return this.save();
+		}
+		if (key === "escape" && this.drag) return this.drag_stop();
+		if (!this.here(o)) return;
+		if (ctrl && (key === "y" || (key === "z" && e.shiftKey))) return done(), this.step(this.redo, this.undo);
+		if (ctrl && key === "z") return done(), this.step(this.undo, this.redo);
+		const b = this.block();
+		if (!b) return;
+		if (b.t === "table" && this.cells) {
+			const s = this.cells;
+			const move = { arrowup: [-1, 0], arrowdown: [1, 0], arrowleft: [0, -1], arrowright: [0, 1] }[key];
+			if (move) {
+				done();
+				const r = Math.max(0, Math.min(b.rows.length - 1, s.r2 + move[0]));
+				const c = Math.max(0, Math.min(b.cw.length - 1, s.c2 + move[1]));
+				return this.pick_cells(e.shiftKey ? { ...s, r2: r, c2: c } : { r, c, r2: r, c2: c });
 			}
-		});
+			if (key === "tab") return done(), this.next_cell(e.shiftKey ? -1 : 1);
+			if (key === "escape") return done(), this.pick_cells(null);
+			if (key === "enter" || key === "f2") return done(), this.edit_cell(s.r, s.c);
+			if (key === "delete" || key === "backspace") return done(), this.style_cells((c) => (delete c.x, delete c.img));
+			if (!ctrl && !e.altKey && e.key.length === 1) return done(), this.edit_cell(s.r, s.c, e.key);
+			return;
+		}
+		if (key === "delete") done(), this.remove_block();
+	}
+
+	clipboard(e) {
+		const b = this.block();
+		if (!this.here(e) || !b || b.t !== "table" || !this.cells) return;
+		const g = GreenTable.range(b, this.cells);
+		if (e.type === "copy") {
+			if (String(window.getSelection())) return;
+			e.clipboardData.setData("text/plain", b.rows.slice(g.r, g.r2 + 1).map((row) => row.c.slice(g.c, g.c2 + 1).map((c) => (c.x || "").replace(/\s+/g, " ")).join("\t")).join("\n"));
+		} else {
+			const text = e.clipboardData.getData("text/plain");
+			if (!text) return;
+			this.edit((t) => GreenTable.paste(t, g.r, g.c, text));
+		}
+		e.preventDefault();
 	}
 
 	leave(go, stay) {
@@ -237,9 +472,11 @@ class GreenPrintStudio {
 
 	step(from, to) {
 		if (!from.length) return;
+		this.close_editor();
 		to.push(JSON.stringify(this.layout));
 		this.layout = JSON.parse(from.pop());
-		this.set_dirty(true);
+		this.lead = null;
+		if (!this.block()) this.sel = this.cells = null;
 		this.refresh();
 	}
 
@@ -306,9 +543,9 @@ class GreenPrintStudio {
 		this.layout = info.layout;
 		this.undo = [];
 		this.redo = [];
-		this.sel = null;
+		this.sel = this.cells = this.lead = null;
+		this.saved = JSON.stringify(this.layout);
 		this.list_layouts();
-		this.set_dirty(false);
 		this.refresh();
 	}
 
@@ -322,6 +559,7 @@ class GreenPrintStudio {
 	// ---- drawing ---------------------------------------------------------------------------
 	refresh(options) {
 		const o = options || {};
+		this.set_dirty(JSON.stringify(this.layout) !== this.saved);
 		this.$("[data-k=lang]").val(this.layout.lang);
 		this.$("[data-k=paper]").val(this.layout.paper);
 		this.$("[data-a=undo]").prop("disabled", !this.undo.length);
@@ -330,6 +568,7 @@ class GreenPrintStudio {
 		if (!o.keep_inspector) this.inspector();
 		if (o.wait) {
 			clearTimeout(this.timer);
+			this.pending = true;
 			this.timer = setTimeout(() => this.preview(), o.wait);
 		} else {
 			this.preview();
@@ -338,45 +577,114 @@ class GreenPrintStudio {
 
 	preview() {
 		if (!this.layout) return;
+		clearTimeout(this.timer);
 		if (this.view === "codes") this.codes();
 		const ticket = ++this.request;
+		const old = () => ticket !== this.request;
+		this.pending = true;
 		$(this.paper).addClass("busy");
-		this.call("preview", { doctype: this.doctype, layout: JSON.stringify(this.layout), docname: this.docname })
-			.then((r) => {
-				if (ticket !== this.request || !r) return;
+		this.call("preview", { doctype: this.doctype, layout: JSON.stringify(this.layout), docname: this.docname }).then(async (r) => {
+			if (old()) return;
+			if (r) {
 				this.missing = r.missing;
-				const thermal = this.layout.paper === "80mm";
-				const m = this.layout.margins;
-				this.shadow.innerHTML = `<style>:host{all:initial}${r.css}
-					.sheet{width:${thermal ? "80mm" : "210mm"};min-height:${thermal ? "60mm" : "297mm"};padding:${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm;box-sizing:border-box}
-					[data-i]{position:relative;cursor:grab;min-height:14px}
-					[data-i]:hover{outline:1.5px dashed #e4553d;outline-offset:2px}
-					[data-i].sel{outline:2px solid #e4553d;outline-offset:2px}
-					.grip{position:absolute;right:-6px;top:-13px;background:#e4553d;color:#fff;font:700 11px/22px sans-serif;padding:0 9px;border-radius:6px;cursor:grab;touch-action:none;z-index:3}
-					.before::before,.after::after{content:"";position:absolute;left:0;right:0;height:4px;background:#e4553d;border-radius:3px;z-index:4;top:-6px}
-					.after::after{top:auto;bottom:-6px}
-					.blank{font:14px sans-serif;color:#667;text-align:center;padding:60px 20px}
-					</style><div class="sheet">${this.layout.blocks.length ? r.html : `<div class="blank">${__("Empty paper. Drag a block here.")}</div>`}</div>`;
-				this.mark();
-				this.fit();
-				this.shadow.querySelectorAll("img").forEach((img) => (img.onload = () => this.fit()));
-			})
-			.finally(() => ticket === this.request && $(this.paper).removeClass("busy"));
-	}
-
-	mark() {
-		this.shadow.querySelectorAll("[data-i]").forEach((el) => {
-			const on = +el.dataset.i === this.sel;
-			el.classList.toggle("sel", on);
-			const grip = el.querySelector(":scope > .grip");
-			if (on && !grip) $(`<span class="grip">${__("Drag")}</span>`).prependTo(el);
-			if (!on && grip) grip.remove();
+				if (this.lead && this.is_free()) {
+					await this.draw(this.trial, r);
+					if (old()) return;
+					const again = this.settle(this.measure(this.trial), this.lead);
+					// a block that had to become wider has a new height, so it is tried once more
+					if (!this.widened) this.lead = null;
+					this.widened = false;
+					this.trial.innerHTML = "";
+					if (again) return this.preview();
+				}
+				this.drag_stop();
+				await this.draw(this.shadow, r);
+				if (old()) return;
+			}
+			this.pending = false;
+			if (!this.is_free()) this.lead = null;
+			$(this.paper).removeClass("busy");
+			this.mark();
+			this.fit();
+			if (this.want_cell) {
+				const [row, col] = this.want_cell;
+				this.want_cell = null;
+				this.edit_cell(row, col);
+			}
 		});
 	}
 
-	select(id) {
+	draw(root, r) {
+		const thermal = this.layout.paper === "80mm";
+		const m = this.layout.margins;
+		root.innerHTML = `<style>:host{all:initial}${r.css}
+			.sheet{position:relative;width:${thermal ? "80mm" : "210mm"};min-height:${thermal ? "60mm" : "297mm"};padding:${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm;box-sizing:border-box}
+			[data-i]{position:relative;cursor:grab;user-select:none;-webkit-user-select:none}
+			[data-i]:hover{outline:1.5px dashed #e4553d;outline-offset:1px}
+			[data-i].sel{outline:2px solid #e4553d;outline-offset:1px}
+			.grip{position:absolute;left:50%;margin-left:-26px;top:-25px;width:52px;text-align:center;background:#e4553d;color:#fff;font:700 11px/19px sans-serif;border-radius:6px;cursor:grab;touch-action:none;z-index:6}
+			.hz{position:absolute;width:11px;height:11px;margin:-6px;background:#fff;border:2px solid #e4553d;border-radius:3px;box-sizing:border-box;touch-action:none;z-index:5}
+			.hz::after{content:"";position:absolute;inset:-6px}
+			.cl,.rl{position:absolute;z-index:4;touch-action:none}
+			.cl{width:9px;margin-left:-5px;top:0;bottom:0;cursor:col-resize}.rl{height:9px;margin-top:-5px;left:0;right:0;cursor:row-resize}
+			.cl:hover,.rl:hover,.cl.on,.rl.on{background:rgba(228,85,61,.45)}
+			[data-i].sel td[data-r]{cursor:cell}
+			td.cs{box-shadow:inset 0 0 0 100px rgba(146,208,80,.28),inset 0 0 0 1.5px #3d8a1f}
+			.tb td[data-r]{outline:1px dotted #c9d3cf;outline-offset:-1px}
+			.land{position:absolute;z-index:8;pointer-events:none;border:2px dashed #3d8a1f;background:rgba(146,208,80,.25);border-radius:3px;box-sizing:border-box}
+			.land.swap{border:2.5px solid #1d4e89;background:rgba(29,78,137,.2)}
+			.land b{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#12301f;color:#fff;font:700 11px/20px sans-serif;padding:0 9px;border-radius:5px;white-space:nowrap}
+			.land.swap b{background:#1d4e89}
+			.cell-edit{position:absolute;z-index:9;box-sizing:border-box;margin:0;border:2px solid #3d8a1f;border-radius:0;outline:0;padding:3px 4px;background:#fff;color:#111;font:12px/1.35 'GPS Sans','GPS Arabic',sans-serif;resize:none;overflow:auto}
+			.blank{font:14px sans-serif;color:#667;text-align:center;padding:60px 20px}
+			</style><div class="sheet">${this.layout.blocks.length ? r.html : `<div class="gps"><div class="fw"><div class="blank">${__("Empty paper. Drag a block here.")}</div></div></div>`}</div>`;
+		const images = [...root.querySelectorAll("img")].filter((i) => !i.complete);
+		return Promise.all(images.map((i) => new Promise((ok) => ((i.onload = i.onerror = ok), setTimeout(ok, 3000)))));
+	}
+
+	mark() {
+		this.shadow.querySelectorAll(".grip,.hz,.cl,.rl").forEach((el) => el.remove());
+		this.shadow.querySelectorAll("td.cs").forEach((el) => el.classList.remove("cs"));
+		let chosen = null;
+		this.shadow.querySelectorAll("[data-i]").forEach((el) => {
+			const on = +el.dataset.i === this.sel;
+			el.classList.toggle("sel", on);
+			if (on) chosen = el;
+		});
+		if (chosen) {
+			const b = this.block();
+			let html = `<span class="grip">${__("Drag")}</span>`;
+			for (const d of ["nw", "n", "ne", "e", "se", "s", "sw", "w"]) {
+				const x = d.includes("w") ? 0 : d.includes("e") ? 100 : 50;
+				const y = d.includes("n") ? 0 : d.includes("s") ? 100 : 50;
+				html += `<span class="hz" data-h="${d}" style="left:${x}%;top:${y}%;cursor:${d}-resize"></span>`;
+			}
+			if (b && b.t === "table") {
+				const table = chosen.querySelector(".tb");
+				let at = 0;
+				b.cw.slice(0, -1).forEach((w, i) => (html += `<span class="cl" data-cl="${i}" style="left:${(at += w)}%"></span>`));
+				this.table_rows(table).forEach((tr, i) => tr && (html += `<span class="rl" data-rl="${i}" style="top:${tr.offsetTop + tr.offsetHeight}px"></span>`));
+				if (this.cells) {
+					const g = GreenTable.range(b, this.cells);
+					table.querySelectorAll("td[data-r]").forEach((td) => td.classList.toggle("cs", +td.dataset.r >= g.r && +td.dataset.r <= g.r2 && +td.dataset.k >= g.c && +td.dataset.k <= g.c2));
+				}
+			}
+			chosen.insertAdjacentHTML("beforeend", html);
+		}
+		this.show_size();
+	}
+
+	// first printed line of every row of the table; a row that lies fully under merged cells has none
+	table_rows(table) {
+		const out = [];
+		table.querySelectorAll("td[data-r]").forEach((td) => (out[+td.dataset.r] = out[+td.dataset.r] || td.parentNode));
+		return out;
+	}
+
+	select(id, cells) {
 		if (id !== this.sel) this.caret = null;
 		this.sel = id;
+		this.cells = cells || null;
 		this.mark();
 		this.inspector();
 	}
@@ -402,6 +710,7 @@ class GreenPrintStudio {
 		if (t === "items") block.cols = this.default_cols();
 		if (t === "logo") block.h = 60;
 		if (t === "meta") block.fields = [];
+		if (t === "table") Object.assign(block, GreenTable.make(3, 4));
 		return block;
 	}
 
@@ -413,44 +722,371 @@ class GreenPrintStudio {
 			: [{ f: "_idx" }, { f: "_item" }, { f: "qty" }, { f: "uom" }];
 	}
 
+	guess(t) {
+		const size = { items: [100, 60], table: [100, 72], sign: [100, 60], line: [100, 14], gap: [50, 22], logo: [22, 60], qr: [15, 104], bar: [32, 50] }[t] || [50, 40];
+		return { x: 0, y: 0, w: size[0], h: size[1] };
+	}
+
 	insert(t) {
+		this.with_block(t, (block) =>
+			this.arrange([block.id], (geo) => {
+				const g = this.guess(t);
+				const old = geo[this.sel];
+				if (old) Object.assign(g, { x: g.w >= 100 ? 0 : old.x, y: old.y + old.h + 8, w: g.w >= 100 ? 100 : Math.min(g.w, 100 - old.x) });
+				else g.y = Math.max(0, ...Object.values(geo).map((o) => o.y + o.h + 8));
+				geo[block.id] = g;
+				this.layout.blocks.push(block);
+				this.sel = block.id;
+				this.cells = this.caret = null;
+			})
+		);
+	}
+
+	// a table first asks how many rows and columns
+	with_block(t, done) {
 		const block = this.new_block(t);
-		const at = this.layout.blocks.findIndex((b) => b.id === this.sel);
-		this.sel = block.id;
-		this.caret = null;
-		this.change((l) => l.blocks.splice(at < 0 ? l.blocks.length : at + 1, 0, block));
+		if (t !== "table") return done(block);
+		this.table_dialog((data) => {
+			block.id = this.new_block(t).id;
+			done(Object.assign(block, data));
+		});
+	}
+
+	table_dialog(done) {
+		const d = new frappe.ui.Dialog({ title: __("Insert Table"), fields: [{ fieldtype: "HTML", fieldname: "box" }] });
+		const box = d.fields_dict.box.$wrapper;
+		const cells = Array.from({ length: 80 }, (_, i) => `<button data-n="${i}" aria-label="${Math.floor(i / 10) + 1} x ${(i % 10) + 1}"></button>`).join("");
+		box.html(`<div class="gpst-grid">${cells}</div><p class="gpst-count">${__("Point at the size and click")}</p>
+			<div class="gpst-own"><label>${__("Rows")}<input type="number" min="1" max="60" value="5" class="form-control" data-n-rows></label><label>${__("Columns")}<input type="number" min="1" max="20" value="4" class="form-control" data-n-cols></label><button class="btn btn-default btn-sm" data-own>${__("Insert Table")}</button></div>
+			<button class="btn btn-default btn-sm" data-ready>${__("Ready invoice table with codes")}</button>`);
+		const finish = (data) => (d.hide(), done(data));
+		const size = (n) => [Math.floor(n / 10) + 1, (n % 10) + 1];
+		box.on("mouseover focusin", ".gpst-grid [data-n]", (e) => {
+			const [rows, cols] = size(+e.currentTarget.dataset.n);
+			box.find(".gpst-grid [data-n]").each((i, el) => void el.classList.toggle("on", size(i)[0] <= rows && size(i)[1] <= cols));
+			box.find(".gpst-count").text(__("{0} rows x {1} columns", [rows, cols]));
+		});
+		box.on("click", ".gpst-grid [data-n]", (e) => finish(GreenTable.make(...size(+e.currentTarget.dataset.n))));
+		box.on("click", "[data-own]", () => {
+			const value = (k, max) => Math.max(1, Math.min(max, parseInt(box.find(`[data-n-${k}]`).val()) || 1));
+			finish(GreenTable.make(value("rows", 60), value("cols", 20)));
+		});
+		box.on("click", "[data-ready]", () => finish(GreenTable.invoice(this.line_kind(), this.layout.design === "mono" ? "#111111" : this.layout.color)));
+		d.show();
+	}
+
+	line_kind() {
+		const has = (f) => this.fields.columns.some((c) => c.f === f);
+		return has("rate") && has("item_code") && !["Delivery Note", "Purchase Receipt", "Request for Quotation"].includes(this.doctype) ? "items" : has("item_code") ? "qty" : "ledger";
+	}
+
+	remove_block() {
+		const id = this.sel;
+		this.arrange([], (geo) => {
+			const g = geo[id];
+			delete geo[id];
+			this.layout.blocks = this.layout.blocks.filter((b) => b.id !== id);
+			this.sel = this.cells = null;
+			// a row that is now empty closes; beside another block the place simply stays free
+			const rest = Object.values(geo);
+			if (rest.some((o) => o.y < g.y + g.h - 2.4 && o.y + o.h > g.y + 2.4)) return;
+			const below = rest.filter((o) => o.y >= g.y + g.h - 2.4);
+			const up = Math.min(...below.map((o) => o.y)) - g.y;
+			below.forEach((o) => (o.y -= up));
+		});
+	}
+
+	reset() {
+		const args = { doctype: this.doctype, design: "compact", paper: this.layout.paper };
+		this.call("get_sample", args).then((layout) => {
+			if (!layout) return;
+			this.replace(layout, __("Original design opened. Save keeps it, the back arrow brings yours back."));
+		});
+	}
+
+	replace(layout, message) {
+		this.close_editor();
+		this.remember();
+		this.sel = this.cells = this.lead = null;
+		this.layout = layout;
+		this.refresh();
+		frappe.show_alert({ message, indicator: "blue" });
 	}
 
 	apply_sample(design) {
 		const args = { doctype: this.doctype, design, paper: this.layout.paper, color: this.layout.color, lang: this.layout.lang };
 		this.call("get_sample", args).then((layout) => {
-			if (!layout) return;
-			this.remember();
-			this.sel = null;
-			this.layout = layout;
-			this.refresh();
-			frappe.show_alert({ message: __("Sample opened. Undo brings your layout back."), indicator: "blue" });
+			if (layout) this.replace(layout, __("Sample opened. The back arrow brings your layout back."));
 		});
 	}
 
-	// ---- drag and drop ---------------------------------------------------------------------
+	// ---- places ----------------------------------------------------------------------------
+	// Every block has g = {x, w: % of the printable width, y, h: pixels}. Only the block that is moved changes; another
+	// one gives way only where the two would lie on top of each other.
+	is_free() {
+		return !!(this.layout && this.layout.blocks.length && this.layout.blocks.every((b) => b.g));
+	}
+
+	is_picture(b) {
+		return GREEN_PICTURES.includes(b.t);
+	}
+
+	measure(root) {
+		root = root || this.shadow;
+		const page = root.querySelector(".fw");
+		if (!page) return null;
+		const base = page.getBoundingClientRect();
+		const z = base.width / page.offsetWidth || 1;
+		const free = this.is_free();
+		const out = {};
+		root.querySelectorAll("[data-i]").forEach((el) => {
+			const b = this.layout.blocks.find((x) => x.id === +el.dataset.i);
+			if (!b) return;
+			const r = ((free && el.closest(".box")) || el).getBoundingClientRect();
+			const at = { l: r.left, r: r.right, t: r.top, b: r.bottom };
+			// two boxes side by side are drawn equally high; each one keeps its own height in mind
+			const box = free && el.closest("td.box");
+			if (box) {
+				const c = getComputedStyle(box);
+				const extra = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"].reduce((sum, k) => sum + parseFloat(c[k]), 0);
+				at.b = at.t + el.getBoundingClientRect().height + extra * z;
+			}
+			const img = this.is_picture(b) && el.querySelector("img");
+			const pad = !free || img ? this.pads(page, el.dataset.f, z) : null;
+			if (img) {
+				const i = img.getBoundingClientRect();
+				at.l = i.left - (pad ? pad.l : 0);
+				at.r = Math.max(i.right + (pad ? pad.r : 0), at.l + (b.t === "bar" ? 80 * z : 0));
+			}
+			if (!free) {
+				if (!img) (at.l -= pad.l), (at.r += pad.r);
+				at.t -= pad.t;
+				at.b += pad.b;
+			}
+			at.l = Math.max(at.l, base.left);
+			at.r = Math.min(at.r, base.right);
+			at.t = Math.max(at.t, base.top);
+			const g = { x: ((at.l - base.left) / base.width) * 100, y: (at.t - base.top) / z, w: ((at.r - at.l) / base.width) * 100, h: (at.b - at.t) / z };
+			if (free && !img) (g.x = b.g.x), (g.w = b.g.w);
+			// a table with narrow columns can not be smaller than its words
+			if (!img && el.scrollWidth > el.clientWidth + 1) g.need = Math.min(100, g.w + ((el.scrollWidth - el.clientWidth + 1) / page.offsetWidth) * 100);
+			out[b.id] = g;
+		});
+		return out;
+	}
+
+	pads(page, css, z) {
+		const el = document.createElement("div");
+		el.className = css || "";
+		page.appendChild(el);
+		const c = getComputedStyle(el);
+		const sum = (s) => (parseFloat(c[`padding${s}`]) + parseFloat(c[`border${s}Width`])) * z;
+		const out = { l: sum("Left"), r: sum("Right"), t: sum("Top"), b: sum("Bottom") };
+		el.remove();
+		return out;
+	}
+
+	geo() {
+		if (!this.layout.blocks.length) return {};
+		if (!this.pending) return this.measure();
+		return this.is_free() ? Object.fromEntries(this.layout.blocks.map((b) => [b.id, { ...b.g }])) : null;
+	}
+
+	put(geo) {
+		if (!geo) return;
+		const round = (v) => Math.round(v * 1000) / 1000;
+		this.layout.blocks.forEach((b) => {
+			const g = geo[b.id];
+			if (!g) return;
+			const w = Math.max(1, Math.min(100, g.w));
+			b.g = { x: round(Math.max(0, Math.min(g.x, 100 - w))), y: round(Math.max(0, g.y)), w: round(w), h: round(Math.max(0, g.h)) };
+		});
+		this.layout.blocks.sort((a, b) => (a.g && b.g ? (Math.abs(a.g.y - b.g.y) > 4 ? a.g.y - b.g.y : a.g.x - b.g.x) : 0));
+	}
+
+	// one change of places = one step back
+	arrange(lead, fn) {
+		this.close_editor();
+		const geo = this.geo();
+		if (!geo) return frappe.show_alert(__("One moment, the paper is still loading."));
+		const before = JSON.stringify(this.layout);
+		if (fn(geo) === false) return;
+		this.undo.push(before);
+		if (this.undo.length > 100) this.undo.shift();
+		this.redo = [];
+		this.put(geo);
+		this.follow(lead);
+		this.refresh();
+	}
+
+	follow(lead) {
+		if (lead.length) this.lead = [...new Set([...(this.lead || []), ...lead])];
+	}
+
+	overlap(a, b) {
+		return a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 2.4 && b.y < a.y + a.h - 2.4;
+	}
+
+	// makes room downwards; what was below stays below, and what is not in the way is not touched
+	push(geo, lead) {
+		const first = (id) => (lead.includes(id) ? 0 : 1);
+		const order = Object.keys(geo).map(Number).sort((a, b) => (Math.abs(geo[a].y - geo[b].y) < 3 && first(a) !== first(b) ? first(a) - first(b) : geo[a].y - geo[b].y));
+		const done = [];
+		order.forEach((id) => {
+			const g = geo[id];
+			done.forEach((o) => {
+				if (g.x < o.x + o.w - 0.5 && o.x < g.x + g.w - 0.5 && g.y < o.y + o.h - 2.4) g.y = o.y + o.h + 8;
+			});
+			done.push(g);
+		});
+	}
+
+	// real heights are known only after drawing; true when the paper has to be drawn once more
+	settle(seen, lead) {
+		if (!seen) return false;
+		const want = {};
+		this.layout.blocks.forEach((b) => {
+			const m = seen[b.id];
+			const g = (want[b.id] = { ...b.g });
+			if (!m) return;
+			if (b.fh && m.h > g.h + 1.5) delete b.fh;
+			g.h = m.h;
+			if (m.need && lead.includes(b.id) && m.need > g.w + 0.2) {
+				g.w = m.need;
+				g.x = Math.max(0, Math.min(g.x, 100 - g.w));
+				this.widened = true;
+			}
+			if (this.is_picture(b)) {
+				const right = g.x + g.w > 99;
+				g.w = m.w;
+				if (right || g.x + g.w > 100) g.x = Math.max(0, 100 - g.w);
+			}
+		});
+		this.push(want, lead);
+		const again = Object.keys(want).some((id) => seen[id] && (Math.abs(want[id].y - seen[id].y) > 1.2 || Math.abs(want[id].x - seen[id].x) > 0.3 || want[id].w - seen[id].w > 0.3));
+		this.put(want);
+		return again;
+	}
+
+	// free space left and right of `slot`, between the blocks beside it
+	room(geo, slot, skip) {
+		let left = 0;
+		let right = 100;
+		const middle = slot.x + slot.w / 2;
+		Object.entries(geo).forEach(([id, o]) => {
+			if (skip.includes(+id) || o.y >= slot.y + slot.h - 2.4 || o.y + o.h <= slot.y + 2.4) return;
+			if (o.x + o.w / 2 < middle) left = Math.max(left, o.x + o.w);
+			else right = Math.min(right, o.x);
+		});
+		return right - left < 4 ? [slot.x, slot.x + slot.w] : [left, right];
+	}
+
+	swap(geo, a, b) {
+		const [A, B] = [{ ...geo[a] }, { ...geo[b] }];
+		const into = (slot, own, id) => {
+			const [left, right] = this.room(geo, slot, [a, b]);
+			const w = this.is_picture(this.layout.blocks.find((x) => x.id === id)) ? own.w : Math.min(own.w, right - left);
+			const x = slot.x + slot.w / 2 > 50.5 ? slot.x + slot.w - w : slot.x;
+			return { x: Math.max(left, Math.min(x, right - w)), y: slot.y, w, h: own.h };
+		};
+		geo[a] = into(B, A, a);
+		geo[b] = into(A, B, b);
+		// directly above each other: together they keep exactly the space they had
+		const [up, low, UP, LOW] = A.y < B.y ? [a, b, A, B] : [b, a, B, A];
+		const stacked = LOW.y >= UP.y + UP.h - 2.4 && UP.x < LOW.x + LOW.w - 0.5 && LOW.x < UP.x + UP.w - 0.5;
+		const between = Object.entries(geo).some(([id, o]) => +id !== a && +id !== b && o.y >= UP.y + UP.h - 2.4 && o.y < LOW.y - 2.4 && o.x < UP.x + UP.w && UP.x < o.x + o.w);
+		if (stacked && !between) geo[up].y = LOW.y + LOW.h - UP.h;
+		return [low, up];
+	}
+
+	snap(value, list, reach) {
+		const best = list.reduce((a, v) => (Math.abs(v - value) < Math.abs(a - value) ? v : a), Infinity);
+		return Math.abs(best - value) <= reach ? best : value;
+	}
+
+	// where a block of the size `own` lands when it is let go at `p`
+	landing(geo, own, off, p, id, picture) {
+		const others = Object.entries(geo).filter(([k]) => +k !== id).map(([, o]) => o);
+		const g = { x: p.x - off.x, y: p.y - off.y, w: own.w, h: own.h };
+		const edges = [0, 50, 100, ...others.flatMap((o) => [o.x, o.x + o.w])];
+		const x1 = this.snap(g.x, edges, 1.3);
+		const x2 = this.snap(g.x + g.w, edges, 1.3);
+		if (x1 !== g.x) g.x = x1;
+		else if (x2 !== g.x + g.w) g.x = x2 - g.w;
+		else if (Math.abs(g.x + g.w / 2 - 50) < 1.3) g.x = 50 - g.w / 2;
+		g.y = this.snap(g.y, [0, ...others.flatMap((o) => [o.y, o.y + o.h + 8])], 6);
+		let left = 0;
+		let right = 100;
+		others.forEach((o) => {
+			if (p.y < o.y || p.y >= o.y + o.h) return;
+			if (o.x >= p.x) right = Math.min(right, o.x);
+			else left = Math.max(left, o.x + o.w);
+		});
+		if (!picture) g.w = Math.min(g.w, Math.max(6, right - left));
+		g.x = Math.max(left, Math.min(g.x, right - g.w));
+		if (g.x < 0) g.x = 0;
+		const column = others.filter((o) => o.x < g.x + g.w - 0.5 && g.x < o.x + o.w - 0.5);
+		const top = Math.max(0, ...column.filter((o) => o.y + o.h <= p.y + 0.01).map((o) => o.y + o.h));
+		const end = Math.min(Infinity, ...column.filter((o) => o.y > p.y).map((o) => o.y));
+		g.y = Math.max(top, Math.min(g.y, end - g.h));
+		return g;
+	}
+
+	// ---- drag, drop and resize --------------------------------------------------------------
+	point(e) {
+		const page = this.shadow.querySelector(".fw");
+		const base = page.getBoundingClientRect();
+		return { x: ((e.clientX - base.left) / base.width) * 100, y: ((e.clientY - base.top) * page.offsetWidth) / base.width, width: page.offsetWidth };
+	}
+
 	bind_drag() {
-		const block_of = (e) => e.composedPath().find((n) => n.dataset && n.dataset.i);
+		const block_of = (path) => path.find((n) => n.dataset && n.dataset.i);
+		const cell_of = (path) => {
+			const td = path.find((n) => n.dataset && n.dataset.r != null);
+			return td ? { r: +td.dataset.r, c: +td.dataset.k, r2: +td.dataset.r, c2: +td.dataset.k } : null;
+		};
 		this.$(".gpst-pal").on("pointerdown", "[data-t]", (e) => {
 			const o = e.originalEvent;
-			if (o.pointerType === "mouse" && !o.button) this.drag = { t: e.currentTarget.dataset.t, x: o.clientX, y: o.clientY, pid: o.pointerId };
+			if (o.pointerType === "mouse" && !o.button) this.drag = { kind: "new", t: e.currentTarget.dataset.t, x: o.clientX, y: o.clientY, pid: o.pointerId };
 		});
 		this.shadow.addEventListener("pointerdown", (e) => {
-			const el = block_of(e);
-			const grip = e.composedPath().some((n) => n.classList && n.classList.contains("grip"));
-			if (!el || !(e.pointerType === "mouse" ? !e.button : grip)) return;
+			const path = e.composedPath();
+			if (this.editor) {
+				if (path.includes(this.editor.box)) return;
+				this.close_editor(true);
+			}
+			const el = block_of(path);
+			const has = (css) => path.find((n) => n.classList && n.classList.contains(css));
+			const tool = has("grip") || has("hz") || has("cl") || has("rl");
+			if (!el || !(e.pointerType === "mouse" ? !e.button : tool)) return;
 			e.preventDefault();
-			this.drag = { id: +el.dataset.i, x: e.clientX, y: e.clientY, pid: e.pointerId };
+			$(document.activeElement).filter("input,textarea,select").trigger("blur");
+			const d = { kind: "move", id: +el.dataset.i, x: e.clientX, y: e.clientY, pid: e.pointerId };
+			if (has("hz")) Object.assign(d, { kind: "size", dir: has("hz").dataset.h });
+			else if (has("cl")) Object.assign(d, { kind: "col", at: +has("cl").dataset.cl, line: has("cl") });
+			else if (has("rl")) Object.assign(d, { kind: "row", at: +has("rl").dataset.rl, line: has("rl") });
+			else if (!has("grip") && d.id === this.sel && cell_of(path)) {
+				const cell = cell_of(path);
+				d.kind = "cell";
+				this.pick_cells(e.shiftKey && this.cells ? { ...this.cells, r2: cell.r, c2: cell.c } : cell);
+			}
+			this.drag = d;
 		});
 		this.shadow.addEventListener("click", (e) => {
-			if (this.swallow) return;
-			const el = block_of(e);
-			this.select(el ? +el.dataset.i : null);
+			const path = e.composedPath();
+			if (this.swallow || (this.editor && path.includes(this.editor.box))) return;
+			if (path.some((n) => n.classList && (n.classList.contains("grip") || n.classList.contains("hz")))) return;
+			const el = block_of(path);
+			const id = el ? +el.dataset.i : null;
+			if (id !== null && id === this.sel && this.block().t === "table") {
+				if (e.pointerType !== "mouse" && cell_of(path)) this.pick_cells(cell_of(path));
+				return;
+			}
+			this.select(id, el && cell_of(path));
+		});
+		this.shadow.addEventListener("dblclick", (e) => {
+			const cell = cell_of(e.composedPath());
+			if (cell && this.cells) this.edit_cell(cell.r, cell.c);
 		});
 		window.addEventListener("pointermove", (e) => this.drag_move(e));
 		window.addEventListener("pointerup", (e) => this.drag_end(e));
@@ -460,59 +1096,459 @@ class GreenPrintStudio {
 	drag_move(e) {
 		const d = this.drag;
 		if (!d || e.pointerId !== d.pid) return;
-		if (!d.on) {
-			if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
-			d.on = true;
-			const kind = d.t || this.layout.blocks.find((b) => b.id === d.id).t;
-			this.ghost.text(__(this.boot.blocks[kind])).show();
+		if (d.kind === "cell") {
+			const td = this.shadow.elementsFromPoint(e.clientX, e.clientY).find((n) => n.dataset && n.dataset.r != null);
+			if (td && this.cells && (+td.dataset.r !== this.cells.r2 || +td.dataset.k !== this.cells.c2)) this.pick_cells({ ...this.cells, r2: +td.dataset.r, c2: +td.dataset.k });
+			return;
 		}
-		this.ghost.css({ left: e.clientX + 12, top: e.clientY + 8 });
-		this.clear_drop();
-		const spot = this.spot(e.clientX, e.clientY);
-		if (spot && spot.el) spot.el.classList.add(spot.after ? "after" : "before");
-	}
-
-	clear_drop() {
-		this.shadow.querySelectorAll(".before,.after").forEach((el) => el.classList.remove("before", "after"));
-	}
-
-	spot(x, y) {
-		const paper = this.paper.getBoundingClientRect();
-		if (x < paper.left - 20 || x > paper.right + 20 || y < paper.top - 20 || y > paper.bottom + 20) return null;
-		let best = null;
-		let distance = Infinity;
-		this.shadow.querySelectorAll("[data-i]").forEach((el) => {
-			if (+el.dataset.i === this.drag.id) return;
-			const r = el.getBoundingClientRect();
-			const d = Math.max(r.top - y, 0, y - r.bottom) * 3 + Math.max(r.left - x, 0, x - r.right);
-			if (d < distance) {
-				distance = d;
-				best = { el, id: +el.dataset.i, after: y > r.top + r.height / 2 };
+		if (!d.on) {
+			if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < (d.kind === "move" || d.kind === "new" ? 6 : 2)) return;
+			d.geo = this.geo();
+			if (!d.geo) return this.drag_stop();
+			d.on = true;
+			d.p = this.point({ clientX: d.x, clientY: d.y });
+			const b = d.kind === "new" ? { t: d.t } : this.layout.blocks.find((x) => x.id === d.id);
+			d.picture = this.is_picture(b);
+			d.own = d.kind === "new" ? this.guess(d.t) : { ...d.geo[d.id] };
+			d.off = d.kind === "new" ? { x: Math.min(d.own.w / 2, 8), y: 10 } : { x: Math.max(0, Math.min(d.own.w, d.p.x - d.own.x)), y: Math.max(0, Math.min(d.own.h, d.p.y - d.own.y)) };
+			if (d.kind === "size" && d.picture) {
+				const img = this.shadow.querySelector(`[data-i="${d.id}"] img`);
+				d.px = img ? img.offsetHeight : 0;
 			}
-		});
-		return best || { id: null };
+			if (d.kind === "new" || d.kind === "move") this.ghost.text(__(this.boot.blocks[b.t])).show();
+		}
+		this.ghost.css({ left: e.clientX + 14, top: e.clientY + 12 });
+		d.plan = this.plan(d, e);
+		this.show_plan(d);
+	}
+
+	plan(d, e) {
+		const p = this.point(e);
+		if (d.kind === "size") return this.size_plan(d, p.x - d.p.x, p.y - d.p.y, p.width);
+		if (d.kind === "col") {
+			const b = this.layout.blocks.find((x) => x.id === d.id);
+			const [a, c] = [b.cw[d.at], b.cw[d.at + 1]];
+			const by = Math.max(2 - a, Math.min(c - 2, ((p.x - d.p.x) / d.own.w) * 100));
+			return { a: a + by, c: c - by };
+		}
+		if (d.kind === "row") {
+			const tr = this.table_rows(this.shadow.querySelector(`[data-i="${d.id}"] .tb`))[d.at];
+			return { h: Math.max(6, tr.offsetHeight + p.y - d.p.y), by: p.y - d.p.y };
+		}
+		const sheet = this.paper.getBoundingClientRect();
+		if (e.clientX < sheet.left - 15 || e.clientX > sheet.right + 15 || e.clientY < sheet.top - 15 || e.clientY > sheet.bottom + 15) return null;
+		const hit = Object.entries(d.geo).find(([id, o]) => +id !== d.id && p.x >= o.x && p.x < o.x + o.w && p.y >= o.y && p.y < o.y + o.h);
+		if (hit && d.kind === "move") return { swap: +hit[0], g: hit[1] };
+		if (hit) {
+			const o = hit[1];
+			return { g: { x: o.x, y: p.y > o.y + o.h / 2 ? o.y + o.h + 4 : o.y, w: d.picture ? d.own.w : Math.min(d.own.w, o.w), h: Math.min(d.own.h, 30) } };
+		}
+		return { g: this.landing(d.geo, d.own, d.off, { x: Math.max(0, Math.min(99.9, p.x)), y: Math.max(0, p.y) }, d.id, d.picture) };
+	}
+
+	size_plan(d, dx, dy, width) {
+		const o = d.own;
+		const dir = d.dir;
+		const list = Object.entries(d.geo).filter(([id]) => +id !== d.id);
+		const beside = list.filter(([, n]) => n.y < o.y + o.h - 2.4 && n.y + n.h > o.y + 2.4);
+		const on_right = beside.filter(([, n]) => n.x >= o.x + o.w - 0.6);
+		const on_left = beside.filter(([, n]) => n.x + n.w <= o.x + 0.6);
+		const roof = Math.max(0, ...list.filter(([, n]) => n.y + n.h <= o.y + 2.4 && n.x < o.x + o.w - 0.5 && o.x < n.x + n.w - 0.5).map(([, n]) => n.y + n.h));
+		const block = this.layout.blocks.find((b) => b.id === d.id);
+		if (d.picture) {
+			if (!d.px) return null;
+			const from_right = dir.includes("w") || (o.x + o.w > 99 && !dir.includes("e"));
+			const by = [];
+			if (dir.includes("e")) by.push((o.w + dx) / o.w);
+			if (dir.includes("w")) by.push((o.w - dx) / o.w);
+			if (dir.includes("s")) by.push((o.h + dy) / o.h);
+			if (dir.includes("n")) by.push((o.h - dy) / o.h);
+			const space = from_right ? o.x + o.w - Math.max(0, ...on_left.map(([, n]) => n.x + n.w)) : Math.min(100, ...on_right.map(([, n]) => n.x)) - o.x;
+			let k = Math.min(Math.max(...by), Math.max(1, space / o.w));
+			const [low, high] = { qr: [40, 400], logo: [16, 400], bar: [14, 400] }[block.t];
+			const px = Math.round(Math.max(low, Math.min(high, d.px * k)));
+			k = px / d.px;
+			const g = { w: Math.min(100, o.w * k), h: o.h * k };
+			g.x = from_right ? o.x + o.w - g.w : o.x;
+			g.y = dir.includes("n") ? Math.max(roof, o.y + o.h - g.h) : o.y;
+			return { g, px, width };
+		}
+		const edges = [0, 50, 100, ...list.flatMap(([, n]) => [n.x, n.x + n.w])];
+		const least = (id) => (this.is_picture(this.layout.blocks.find((b) => b.id === +id)) ? 1000 : 6);
+		let [l, r, t, b] = [o.x, o.x + o.w, o.y, o.y + o.h];
+		const beside_new = {};
+		const narrow = Math.min(o.w, block.t === "sign" ? 30 : 3);
+		if (dir.includes("e")) {
+			r = Math.max(l + narrow, Math.min(100, this.snap(r + dx, edges, 1)));
+			on_right.forEach(([id, n]) => (r = Math.min(r, Math.max(n.x, n.x + n.w - least(id)))));
+			on_right.forEach(([id, n]) => r > n.x && (beside_new[id] = { ...n, x: r, w: n.x + n.w - r }));
+		}
+		if (dir.includes("w")) {
+			l = Math.min(r - narrow, Math.max(0, this.snap(l + dx, edges, 1)));
+			on_left.forEach(([id, n]) => (l = Math.max(l, Math.min(n.x + n.w, n.x + least(id)))));
+			on_left.forEach(([id, n]) => l < n.x + n.w && (beside_new[id] = { ...n, w: l - n.x }));
+		}
+		if (dir.includes("s")) b = Math.max(t + 4, b + dy);
+		if (dir.includes("n")) t = Math.min(b - 4, Math.max(roof, t + dy));
+		return { g: { x: l, y: t, w: r - l, h: b - t }, beside: beside_new, width };
+	}
+
+	show_plan(d) {
+		const page = this.shadow.querySelector(".fw");
+		if (d.kind === "col") {
+			const cols = this.shadow.querySelectorAll(`[data-i="${d.id}"] .tb col`);
+			cols[d.at].style.setProperty("width", `${d.plan.a}%`, "important");
+			cols[d.at + 1].style.setProperty("width", `${d.plan.c}%`, "important");
+			const b = this.layout.blocks.find((x) => x.id === d.id);
+			d.line.style.left = `${b.cw.slice(0, d.at).reduce((s, w) => s + w, 0) + d.plan.a}%`;
+			return d.line.classList.add("on");
+		}
+		if (d.kind === "row") {
+			d.line.style.transform = `translateY(${d.plan.by}px)`;
+			return d.line.classList.add("on");
+		}
+		let land = page.querySelector(":scope > .land");
+		if (!d.plan) return land && land.remove();
+		if (!land) {
+			land = document.createElement("div");
+			page.appendChild(land);
+		}
+		const g = d.plan.g;
+		land.className = `land ${d.plan.swap ? "swap" : ""}`;
+		land.style.cssText = `left:${g.x}%;top:${g.y}px;width:${g.w}%;height:${Math.max(g.h, 6)}px`;
+		const mm = (v) => Math.round(v * 0.26458);
+		land.innerHTML = d.plan.swap ? `<b>⇄ ${__("Swap")}</b>` : d.kind === "size" ? `<b>${mm((g.w / 100) * d.plan.width)} × ${mm(g.h)} mm</b>` : "";
+	}
+
+	drag_stop() {
+		this.drag = null;
+		this.ghost.hide();
+		this.shadow.querySelectorAll(".land").forEach((el) => el.remove());
 	}
 
 	drag_end(e) {
 		const d = this.drag;
 		if (!d || e.pointerId !== d.pid) return;
-		if (d.on) {
-			const spot = e.type === "pointerup" ? this.spot(e.clientX, e.clientY) : null;
-			this.swallow = true;
-			setTimeout(() => (this.swallow = false), 50);
-			if (spot) {
-				const added = d.t ? this.new_block(d.t) : null;
-				this.change((l) => {
-					const block = added || l.blocks.splice(l.blocks.findIndex((b) => b.id === d.id), 1)[0];
-					const at = l.blocks.findIndex((b) => b.id === spot.id);
-					l.blocks.splice(at < 0 ? l.blocks.length : at + (spot.after ? 1 : 0), 0, block);
-					this.sel = block.id;
-				});
-			}
+		this.drag_stop();
+		if (d.kind === "cell") return this.inspector();
+		if (!d.on) return;
+		this.swallow = true;
+		setTimeout(() => (this.swallow = false), 50);
+		const plan = e.type === "pointerup" ? this.plan(d, e) : null;
+		if (!plan) return this.mark();
+		if (d.kind === "size") return this.resize(d.id, plan, d.dir);
+		if (d.kind === "col" || d.kind === "row") {
+			this.sel = d.id;
+			return this.edit((b) => (d.kind === "col" ? ((b.cw[d.at] = plan.a), (b.cw[d.at + 1] = plan.c)) : (b.rows[d.at].h = Math.round(plan.h))));
 		}
-		this.drag = null;
-		this.ghost.hide();
-		this.clear_drop();
+		if (d.kind === "new") {
+			return this.with_block(d.t, (block) =>
+				this.arrange([block.id], (geo) => {
+					geo[block.id] = { ...plan.g };
+					this.layout.blocks.push(block);
+					this.sel = block.id;
+					this.cells = this.caret = null;
+				})
+			);
+		}
+		if (d.id !== this.sel) this.cells = null;
+		this.sel = d.id;
+		if (plan.swap) return this.arrange([d.id, plan.swap], (geo) => void this.swap(geo, d.id, plan.swap));
+		this.arrange([d.id], (geo) => void (geo[d.id] = { ...plan.g }));
+	}
+
+	resize(id, plan, dir) {
+		if (id !== this.sel) this.cells = null;
+		this.sel = id;
+		const rows = this.block().t === "table" && this.shadow.querySelector(`[data-i="${id}"] .tb`);
+		const seen = rows ? this.table_rows(rows).map((tr) => tr && tr.offsetHeight) : [];
+		this.arrange([id, ...Object.keys(plan.beside || {}).map(Number)], (geo) => {
+			const b = this.block();
+			const by = plan.g.h / (geo[id].h || 1);
+			Object.assign(geo, plan.beside || {});
+			geo[id] = { ...plan.g };
+			if (plan.px) {
+				b[b.t === "logo" ? "h" : "px"] = plan.px;
+				b.al = "";
+			} else if (/[ns]/.test(dir)) {
+				if (b.t === "table") b.rows.forEach((row, i) => (row.h = Math.max(6, Math.round((seen[i] || row.h) * by))));
+				else if (b.t !== "gap") b.fh = 1;
+			}
+		});
+	}
+
+	// Up / Down: changes places with the next block above or below
+	jump(by) {
+		const id = this.sel;
+		const geo = this.geo();
+		if (!geo) return;
+		const g = geo[id];
+		const rows = Object.entries(geo).filter(([k, o]) => +k !== id && (by < 0 ? o.y < g.y - 2.4 : o.y > g.y + 2.4));
+		const same = rows.filter(([, o]) => o.x < g.x + g.w - 0.5 && g.x < o.x + o.w - 0.5);
+		const next = (same.length ? same : rows).sort(([, a], [, b]) => (by < 0 ? b.y - a.y : a.y - b.y))[0];
+		if (next) this.arrange([id, +next[0]], (all) => void this.swap(all, id, +next[0]));
+	}
+
+	// closes the empty space between rows, everything else stays
+	tidy() {
+		this.arrange([], (geo) => {
+			const list = Object.values(geo).sort((a, b) => a.y - b.y);
+			let end = 0;
+			let up = 0;
+			list.forEach((g) => {
+				if (g.y >= end - 2.4) up += Math.max(0, g.y - end - (end ? 10 : 0));
+				end = Math.max(end, g.y + g.h);
+				g.y -= up;
+			});
+		});
+	}
+
+	show_size() {
+		const pane = this.$(".gpst-ins");
+		if (!this.block() || this.pending) return;
+		const g = (this.measure() || {})[this.sel];
+		const page = this.shadow.querySelector(".fw");
+		if (!g || !page) return;
+		const set = (k, v) => pane.find(`[data-mm=${k}]`).not(":focus").val(Math.round(v * 0.26458));
+		set("w", (g.w / 100) * page.offsetWidth);
+		set("h", g.h);
+		pane.find("[data-w=full]").toggleClass("on", g.w > 98.5);
+		pane.find("[data-w=half]").toggleClass("on", Math.abs(g.w - 50) < 5);
+	}
+
+	// ---- table cells ------------------------------------------------------------------------
+	pick_cells(s) {
+		this.cells = s;
+		this.caret = null;
+		this.mark();
+		if (!this.drag || this.drag.kind !== "cell") this.inspector();
+	}
+
+	style_cells(fn) {
+		if (this.cells) this.edit((b) => GreenTable.cells(b, this.cells).forEach(fn));
+	}
+
+	cell() {
+		const b = this.block();
+		if (!b || b.t !== "table" || !this.cells) return null;
+		const g = GreenTable.range(b, this.cells);
+		return b.rows[g.r].c[g.c];
+	}
+
+	next_cell(by, write) {
+		const b = this.block();
+		const own = GreenTable.owners(b);
+		const list = [];
+		own.forEach((row, r) => row.forEach((o, c) => o[0] === r && o[1] === c && list.push([r, c])));
+		const at = list.findIndex(([r, c]) => r === this.cells.r && c === this.cells.c) + by;
+		if (at < 0 || at >= list.length) return;
+		const [r, c] = list[at];
+		this.pick_cells({ r, c, r2: r, c2: c });
+		if (!write) return;
+		if (this.pending) this.want_cell = [r, c];
+		else this.edit_cell(r, c);
+	}
+
+	// writing directly in the cell
+	edit_cell(r, c, typed) {
+		const b = this.block();
+		if (!b || b.t !== "table") return;
+		this.close_editor(true);
+		const td = this.shadow.querySelector(`[data-i="${b.id}"] td[data-r="${r}"][data-k="${c}"]`);
+		if (!td) return;
+		this.pick_cells({ r, c, r2: r, c2: c });
+		const page = this.shadow.querySelector(".fw");
+		const base = page.getBoundingClientRect();
+		const z = base.width / page.offsetWidth;
+		const at = td.getBoundingClientRect();
+		const box = document.createElement("textarea");
+		box.className = "cell-edit";
+		box.value = typed == null ? b.rows[r].c[c].x || "" : typed;
+		const width = Math.max(at.width / z, 150);
+		box.style.cssText = `left:${Math.min((at.left - base.left) / z, page.offsetWidth - width)}px;top:${(at.top - base.top) / z}px;width:${width}px;height:${Math.max(at.height / z, 30)}px`;
+		page.appendChild(box);
+		this.editor = { box, id: b.id, r, c };
+		const grow = () => (box.style.height = `${Math.max(at.height / z, box.scrollHeight + 4)}px`);
+		box.addEventListener("input", grow);
+		box.addEventListener("keydown", (e) => {
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") return;
+			e.stopPropagation();
+			if (e.key === "Escape") return this.close_editor();
+			if (e.key === "Enter" && (e.altKey || e.shiftKey)) {
+				if (e.altKey) (e.preventDefault(), box.setRangeText("\n", box.selectionStart, box.selectionEnd, "end"), grow());
+				return;
+			}
+			if (e.key !== "Enter" && e.key !== "Tab") return;
+			e.preventDefault();
+			this.close_editor(true);
+			if (e.key === "Tab") this.next_cell(e.shiftKey ? -1 : 1, true);
+			else if (r + 1 < b.rows.length) this.pick_cells({ r: r + 1, c, r2: r + 1, c2: c });
+		});
+		box.addEventListener("paste", (e) => {
+			e.stopPropagation();
+			const text = e.clipboardData.getData("text/plain");
+			if (!text.includes("\t")) return;
+			e.preventDefault();
+			this.close_editor();
+			this.edit((t) => GreenTable.paste(t, r, c, text));
+		});
+		box.addEventListener("blur", () => this.editor && this.editor.box === box && this.close_editor(true));
+		box.focus({ preventScroll: true });
+		grow();
+	}
+
+	close_editor(keep) {
+		const e = this.editor;
+		if (!e) return;
+		this.editor = null;
+		const text = e.box.value;
+		e.box.remove();
+		const b = this.layout.blocks.find((x) => x.id === e.id);
+		if (!keep || !b || !b.rows[e.r] || !b.rows[e.r].c[e.c] || (b.rows[e.r].c[e.c].x || "") === text) return;
+		this.remember();
+		this.layout.blocks.find((x) => x.id === e.id).rows[e.r].c[e.c].x = text;
+		this.follow([e.id]);
+		this.refresh();
+	}
+
+	table_act(what) {
+		const b = this.block();
+		const g = GreenTable.range(b, this.cells);
+		const rows = g.r2 - g.r + 1;
+		const cols = g.c2 - g.c + 1;
+		const stop = (text) => frappe.show_alert({ message: text, indicator: "orange" });
+		const go = (cells, fn) => {
+			if (cells) this.cells = cells;
+			this.edit(fn);
+		};
+		const at = (r, c) => ({ r, c, r2: r, c2: c });
+		if (what.startsWith("row_") && what !== "row_del" && b.rows.length >= 60) return stop(__("A table can have 60 rows."));
+		if (what.startsWith("col_") && what !== "col_del" && b.cw.length >= 20) return stop(__("A table can have 20 columns."));
+		const act = {
+			row_above: () => go(at(g.r, g.c), (t) => GreenTable.add_row(t, g.r, g.r)),
+			row_below: () => go(at(g.r2 + 1, g.c), (t) => GreenTable.add_row(t, g.r2 + 1, g.r2)),
+			row_del: () => (rows >= b.rows.length ? stop(__("At least one is needed.")) : go(at(Math.max(0, g.r - 1), g.c), (t) => GreenTable.drop_rows(t, g.r, g.r2))),
+			col_left: () => go(at(g.r, g.c), (t) => GreenTable.add_col(t, g.c, g.c)),
+			col_right: () => go(at(g.r, g.c2 + 1), (t) => GreenTable.add_col(t, g.c2 + 1, g.c2)),
+			col_del: () => (cols >= b.cw.length ? stop(__("At least one is needed.")) : go(at(g.r, Math.max(0, g.c - 1)), (t) => GreenTable.drop_cols(t, g.c, g.c2))),
+			merge: () => {
+				if (rows === 1 && cols === 1) return stop(__("Select two or more cells first: hold the mouse and pull over them."));
+				const kind = (r) => (r.each ? {} : r.hd ? 1 : 0);
+				const list = b.rows.slice(g.r, g.r2 + 1).map(kind);
+				if (list.some((k) => k !== list[0])) return stop(__("Heading, repeating and normal rows can not be merged with each other."));
+				go(at(g.r, g.c), (t) => GreenTable.merge(t, g));
+			},
+			split: () => go(null, (t) => GreenTable.split(t, g)),
+			even: () => go(null, (t) => (t.cw = t.cw.map(() => 100 / t.cw.length))),
+			img_up: () => this.upload((url) => this.style_cells((c) => Object.assign(c, { img: url, ih: c.ih || 40 }))),
+			img_logo: () => this.style_cells((c) => Object.assign(c, { img: "logo", ih: c.ih || 40 })),
+			img_qr: () => this.style_cells((c) => Object.assign(c, { img: "qr", ih: c.ih || 90 })),
+			img_item: () => this.style_cells((c) => Object.assign(c, { img: "item", ih: c.ih || 34 })),
+			img_no: () => this.style_cells((c) => (delete c.img, delete c.ih)),
+			lines_all: () => go(null, (t) => GreenTable.border(t, g, "all", true)),
+			lines_no: () => go(null, (t) => GreenTable.border(t, g, "all", false)),
+		};
+		act[what]();
+	}
+
+	upload(done) {
+		new frappe.ui.FileUploader({
+			allow_multiple: false,
+			make_attachments_public: true,
+			restrictions: { allowed_file_types: ["image/*"] },
+			on_success: (file) => {
+				if (!file.file_url.startsWith("/files/")) return frappe.msgprint(__("Please upload the image as a public file."));
+				done(file.file_url);
+			},
+		});
+	}
+
+	table_pane(b) {
+		const cell = this.cell();
+		const table = `<h5>${__("Whole Table")}</h5><div class="gpst-two"><label>${__("Line thickness")}<input type="number" min="0" max="6" step="0.5" data-tb="bw" value="${b.bw}"></label><label>${__("Cell space")}<input type="number" min="0" max="40" data-tb="pad" value="${b.pad}"></label></div>
+			<div class="gpst-two"><label>${__("Line color")}<input type="color" data-tb="bc" value="${b.bc || this.layout.color}"></label><button data-x="even">${__("Equal columns")}</button></div>`;
+		if (!cell) return `<p>${__("Click a cell to change it. Double-click to write in it. Pull over several cells to select them.")}</p>${table.replace('data-x="even"', "data-even")}`;
+		const g = GreenTable.range(b, this.cells);
+		const row = b.rows[g.r];
+		const one = GreenTable.cells(b, this.cells).length === 1;
+		const seg = (k, list) => `<div class="gpst-seg">${list.map(([v, l, t]) => `<button data-cp="${k}" data-v="${v}" title="${t || l}" class="${(cell[k] || "") === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
+		const tick = (k, l) => `<button data-ct="${k}" class="${cell[k] ? "on" : ""}">${l}</button>`;
+		const act = (...list) => `<div class="gpst-seg">${list.map(([k, l]) => `<button data-x="${k}">${l}</button>`).join("")}</div>`;
+		const side = (k, l) => `<button data-side="${k}" class="${(cell.nb || "").includes(k) ? "" : "on"}">${l}</button>`;
+		const color = (k, l, none) => `<label>${l}<span class="gpst-pair"><input type="color" data-cc="${k}" value="${cell[k] || none}"><button data-cx="${k}" title="${__("Automatic")}">×</button></span></label>`;
+		return `<h5>${one ? __("Cell {0}", [String.fromCharCode(65 + g.c) + (g.r + 1)]) : __("{0} rows x {1} columns", [g.r2 - g.r + 1, g.c2 - g.c + 1])}</h5>
+			${one ? `<textarea data-cell rows="3" placeholder="${__("Text or codes")}">${this.esc(cell.x)}</textarea><button data-a="insert_code">${__("Insert a Code")}</button>` : ""}
+			${seg("al", [["", __("Left")], ["center", __("Center")], ["right", __("Right")]])}
+			${seg("va", [["", __("Top")], ["middle", __("Middle")], ["bottom", __("Bottom")]])}
+			<div class="gpst-seg">${tick("bd", "<b>B</b>")}${tick("it", "<i>I</i>")}${tick("un", "<u>U</u>")}<input type="number" min="5" max="60" data-sz placeholder="${__("Size")}" title="${__("Text size")}" value="${cell.sz || ""}"></div>
+			<div class="gpst-two">${color("fg", __("Text color"), "#111111")}${color("bg", __("Fill color"), "#ffffff")}</div>
+			<label>${__("Image in cell")}</label>${act(["img_up", __("Upload")], ["img_logo", __("Logo")])}${act(["img_qr", "QR"], ...(row.each ? [["img_item", __("Item image")]] : []), ...(cell.img ? [["img_no", __("Remove")]] : []))}
+			${cell.img ? `<label>${__("Image height")}<input type="range" min="8" max="300" data-ih value="${cell.ih || 40}"></label>` : ""}
+			<label>${__("Lines")}</label><div class="gpst-seg">${side("t", "⊤")}${side("b", "⊥")}${side("l", "⊢")}${side("r", "⊣")}</div>${act(["lines_all", __("All")], ["lines_no", __("None")])}
+			<label>${__("Cells")}</label>${act(["merge", __("Merge")], ["split", __("Split")])}
+			<label>${__("Row")}</label>${act(["row_above", __("+ Above")], ["row_below", __("+ Below")], ["row_del", __("Delete")])}
+			<label class="ck"><input type="checkbox" data-rk="each" ${row.each ? "checked" : ""}>${__("Repeat for every item")}</label><label class="ck"><input type="checkbox" data-rk="hd" ${row.hd ? "checked" : ""}>${__("Heading on every page")}</label>
+			<label>${__("Column")}</label>${act(["col_left", __("+ Left")], ["col_right", __("+ Right")], ["col_del", __("Delete")])}
+			<div class="gpst-two"><label>${__("Row height (mm)")}<input type="number" min="2" step="1" data-rh value="${Math.round(row.h * 0.26458)}"></label><label>${__("Column width (%)")}<input type="number" min="2" max="95" step="1" data-cwid value="${Math.round(b.cw[g.c])}"></label></div>
+			${table}`;
+	}
+
+	bind_table_pane(pane) {
+		pane.on("click", "[data-x]", (e) => this.table_act(e.currentTarget.dataset.x));
+		pane.on("click", "[data-even]", () => this.edit((b) => (b.cw = b.cw.map(() => 100 / b.cw.length))));
+		pane.on("click", "[data-cp]", (e) => {
+			const d = e.currentTarget.dataset;
+			this.style_cells((c) => (c[d.cp] = d.v));
+		});
+		pane.on("click", "[data-ct]", (e) => {
+			const k = e.currentTarget.dataset.ct;
+			const on = this.cell()[k] ? 0 : 1;
+			this.style_cells((c) => (c[k] = on));
+		});
+		pane.on("click", "[data-side]", (e) => {
+			const k = e.currentTarget.dataset.side;
+			const on = !e.currentTarget.classList.contains("on");
+			this.edit((b) => GreenTable.border(b, this.cells, k, on));
+		});
+		pane.on("change", "[data-cc]", (e) => this.style_cells((c) => (c[e.target.dataset.cc] = e.target.value)));
+		pane.on("click", "[data-cx]", (e) => {
+			e.preventDefault();
+			const k = e.currentTarget.dataset.cx;
+			this.style_cells((c) => delete c[k]);
+		});
+		pane.on("change", "[data-sz]", (e) => this.style_cells((c) => (c.sz = parseInt(e.target.value) || 0)));
+		pane.on("change", "[data-ih]", (e) => this.style_cells((c) => c.img && (c.ih = +e.target.value)));
+		pane.on("change", "[data-tb]", (e) => this.edit((b) => (b[e.target.dataset.tb] = e.target.type === "color" ? e.target.value : +e.target.value || 0)));
+		pane.on("change", "[data-rh]", (e) => {
+			const g = GreenTable.range(this.block(), this.cells);
+			this.edit((b) => b.rows.slice(g.r, g.r2 + 1).forEach((r) => (r.h = Math.max(6, (+e.target.value || 6) / 0.26458))));
+		});
+		pane.on("change", "[data-cwid]", (e) => {
+			const g = GreenTable.range(this.block(), this.cells);
+			this.edit((b) => {
+				if (b.cw.length < 2) return;
+				const w = Math.max(2, Math.min(100 - 2 * (b.cw.length - 1), +e.target.value || 2));
+				const rest = 100 - b.cw[g.c];
+				b.cw = b.cw.map((o, i) => (i === g.c ? w : (o * (100 - w)) / rest));
+			});
+		});
+		pane.on("change", "[data-rk]", (e) => {
+			const k = e.target.dataset.rk;
+			const g = GreenTable.range(this.block(), this.cells);
+			if (k === "hd" && e.target.checked && this.block().rows.slice(0, g.r).some((r) => !r.hd)) {
+				e.target.checked = false;
+				return frappe.show_alert({ message: __("Heading rows are the first rows of the table."), indicator: "orange" });
+			}
+			this.edit((b) =>
+				b.rows.forEach((r, i) => {
+					if (k === "hd" && !e.target.checked && i >= g.r) delete r.hd;
+					if (i < g.r || i > g.r2) return;
+					delete r.each;
+					delete r.hd;
+					if (e.target.checked) r[k] = 1;
+				})
+			);
+		});
 	}
 
 	// ---- inspector -------------------------------------------------------------------------
@@ -522,13 +1558,14 @@ class GreenPrintStudio {
 			`<div class="gpst-seg">${list.map(([v, l]) => `<button data-p="${key}" data-v="${v}" class="${(now || "") === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
 		let html = "";
 		if (!b) {
-			html = `<h5>${__("Settings")}</h5><p>${__("Click a block on the paper to change it.")}</p>`;
+			html = `<h5>${__("Settings")}</h5><p>${__("Click a block on the paper to change it. Drag it onto another block to swap the two, or onto a free place.")}</p><button data-a="tidy">${__("Remove Empty Gaps")}</button>`;
 		} else {
 			html = `<h5>${this.esc(__(this.boot.blocks[b.t]))}</h5>`;
 			if (["title", "text", "terms"].includes(b.t)) {
 				html += `<label>${__("Text")}</label><textarea data-i="x" rows="${b.t === "title" ? 2 : 5}" placeholder="${b.t === "title" ? __("Automatic title") : b.t === "terms" ? __("Terms of the voucher") : ""}">${this.esc(b.x)}</textarea>
 					<button data-a="insert_code">${__("Insert a Code")}</button>`;
 			}
+			if (b.t === "table") html += this.table_pane(b);
 			if (["field", "qr", "bar"].includes(b.t)) {
 				const f = this.fields.fields.find((x) => x.f === b.f);
 				const none = b.t === "field" ? __("Choose a field") : b.t === "qr" ? __("Automatic (ZATCA / FBR)") : __("Voucher number");
@@ -559,9 +1596,12 @@ class GreenPrintStudio {
 				.filter((k) => !skip.includes(k))
 				.map((k) => `<label class="ck"><input type="checkbox" data-flag="${k}" ${b.show[k] ? "checked" : ""}>${this.esc(this.flag_label(b.t, k))}</label>`)
 				.join("");
-			html += `<label>${__("Width")}</label>${seg("w", b.w, [["full", __("Full")], ["half", __("Half")]])}
-				<label>${__("Position")}</label>${seg("al", b.al, [["", __("Left")], ["center", __("Center")], ["right", __("Right")]])}
-				<label>${__("Size")}</label>${seg("sz", b.sz, [["s", __("Small")], ["", __("Normal")], ["l", __("Large")]])}
+			const picture = this.is_picture(b);
+			html += `${b.t === "table" ? `<h5>${__("Table Block")}</h5>` : ""}<div class="gpst-two"><label>${__("Width (mm)")}<input type="number" min="5" data-mm="w"></label><label>${__("Height (mm)")}<input type="number" min="2" data-mm="h"></label></div>
+				${b.fh ? `<button data-a="auto_height">${__("Automatic height")}</button>` : ""}
+				${picture ? "" : `<div class="gpst-seg"><button data-w="full">${__("Full")}</button><button data-w="half">${__("Half")}</button></div>`}
+				${b.t === "table" ? "" : `<label>${__("Position")}</label>${seg("al", picture && b.g && !b.al ? "own" : b.al, [["", __("Left")], ["center", __("Center")], ["right", __("Right")]])}
+				<label>${__("Size")}</label>${seg("sz", b.sz, [["s", __("Small")], ["", __("Normal")], ["l", __("Large")]])}`}
 				<label class="ck"><input type="checkbox" data-bold ${b.bd ? "checked" : ""}>${__("Bold")}</label>
 				<div class="gpst-seg"><button data-m="-1">${__("Up")}</button><button data-m="1">${__("Down")}</button></div>
 				<div class="gpst-seg"><button data-m="copy">${__("Copy")}</button><button data-m="del" class="del">${__("Remove")}</button></div>`;
@@ -570,6 +1610,7 @@ class GreenPrintStudio {
 			.map((c) => `<button data-c="${c}" style="background:${c}" class="${this.layout.color === c ? "on" : ""}" aria-label="${c}"></button>`)
 			.join("")}<input type="color" data-pick value="${this.layout.color}" aria-label="${__("Own color")}"></div>`;
 		this.$(".gpst-ins").html(html);
+		this.show_size();
 	}
 
 	flag_label(t, k) {
@@ -603,16 +1644,9 @@ class GreenPrintStudio {
 			insert_code: () => this.pick_code((code) => this.type_code(code)),
 			field: () => this.pick(__("Choose a field"), this.fields.fields, (f) => this.edit((b) => (b.f = f.f))),
 			field_auto: () => this.edit((b) => (b.f = "")),
-			image: () =>
-				new frappe.ui.FileUploader({
-					allow_multiple: false,
-					make_attachments_public: true,
-					restrictions: { allowed_file_types: ["image/*"] },
-					on_success: (file) => {
-						if (!file.file_url.startsWith("/files/")) return frappe.msgprint(__("Please upload the image as a public file."));
-						this.edit((b) => (b.url = file.file_url));
-					},
-				}),
+			image: () => this.upload((url) => this.edit((b) => (b.url = url))),
+			tidy: () => this.tidy(),
+			auto_height: () => this.edit((b) => delete b.fh),
 			image_clear: () => this.edit((b) => (b.url = "")),
 			add_col: () => {
 				const ready = [["_item", __("Item")], ["_idx", "#"], ["_vat", __("VAT / Tax amount")], ["_vat_rate", __("VAT / Tax %")], ["_total", __("Total with tax")], ["_text", __("Text with codes")]];
@@ -635,12 +1669,48 @@ class GreenPrintStudio {
 			meta_auto: () => this.edit((b) => (b.own = 0)),
 		};
 		pane.on("click", "[data-a]", (e) => act[e.currentTarget.dataset.a]());
-		pane.on("click", "[data-p]", (e) => this.edit((b) => (b[e.currentTarget.dataset.p] = e.currentTarget.dataset.v)));
+		this.bind_table_pane(pane);
+		pane.on("click", "[data-p]", (e) => {
+			const { p, v } = e.currentTarget.dataset;
+			if (p === "al" && this.is_picture(this.block())) return this.place_picture(v);
+			this.edit((b) => {
+				b[p] = v;
+				if (p === "sz") delete b.px;
+			});
+		});
+		pane.on("click", "[data-w]", (e) => {
+			const full = e.currentTarget.dataset.w === "full";
+			this.arrange([this.sel], (geo) => {
+				const g = geo[this.sel];
+				geo[this.sel] = { ...g, w: full ? 100 : 50, x: full ? 0 : g.x + g.w / 2 > 50.5 ? 50 : 0 };
+			});
+		});
+		pane.on("change", "[data-mm]", (e) => {
+			const geo = this.geo();
+			const width = this.shadow.querySelector(".fw").offsetWidth;
+			const px = Math.max(1, +e.target.value || 0) / 0.26458;
+			const own = geo && geo[this.sel];
+			if (!own) return;
+			const wide = e.target.dataset.mm === "w";
+			const img = this.is_picture(this.block()) && this.shadow.querySelector(`[data-i="${this.sel}"] img`);
+			const dir = !wide ? "s" : own.x + own.w > 99 && own.x > 1 ? "w" : "e";
+			const by = wide ? (px / width) * 100 - own.w : px - own.h;
+			const plan = this.size_plan({ id: this.sel, own, geo, dir, picture: this.is_picture(this.block()), px: img ? img.offsetHeight : 0 }, dir === "w" ? -by : by, by, width);
+			if (plan) this.resize(this.sel, plan, dir);
+		});
 		pane.on("click", "[data-c]", (e) => this.change((l) => (l.color = e.currentTarget.dataset.c)));
 		pane.on("change", "[data-pick]", (e) => this.change((l) => (l.color = e.target.value)));
 		pane.on("change", "[data-flag]", (e) => this.edit((b) => (b.show[e.target.dataset.flag] = e.target.checked ? 1 : 0)));
 		pane.on("change", "[data-bold]", (e) => this.edit((b) => (b.bd = e.target.checked ? 1 : 0)));
 		pane.on("focusin", "textarea,input[type=text],input[type=range]", () => (this.typing = false));
+		pane.on("input", "[data-cell]", (e) => {
+			if (!this.cell()) return;
+			if (!this.typing) this.remember();
+			this.typing = true;
+			this.cell().x = e.target.value;
+			this.follow([this.sel]);
+			this.refresh({ keep_inspector: true, wait: 350 });
+		});
 		pane.on("input", "[data-i]", (e) => {
 			const key = e.target.dataset.i;
 			if (!this.typing) this.remember();
@@ -652,9 +1722,10 @@ class GreenPrintStudio {
 			} else {
 				b[key] = key === "h" ? +e.target.value : e.target.value;
 			}
+			this.follow([this.sel]);
 			this.refresh({ keep_inspector: true, wait: 350 });
 		});
-		pane.on("focusout", "textarea[data-i=x]", (e) => (this.caret = e.target.selectionEnd));
+		pane.on("focusout", "textarea[data-i=x],textarea[data-cell]", (e) => (this.caret = e.target.selectionEnd));
 		pane.on("click", "[data-move]", (e) => {
 			const d = e.currentTarget.dataset;
 			this.edit((b) => {
@@ -671,26 +1742,32 @@ class GreenPrintStudio {
 		pane.on("click", "[data-edit]", (e) => this.edit_col(e.currentTarget.dataset.list, +e.currentTarget.dataset.edit));
 		pane.on("click", "[data-m]", (e) => {
 			const what = e.currentTarget.dataset.m;
-			this.change((l) => {
-				const i = l.blocks.findIndex((b) => b.id === this.sel);
-				if (what === "del") {
-					l.blocks.splice(i, 1);
-					this.sel = null;
-				} else if (what === "copy") {
-					const copy = JSON.parse(JSON.stringify(l.blocks[i]));
-					copy.id = Math.max(...l.blocks.map((b) => b.id)) + 1;
-					l.blocks.splice(i + 1, 0, copy);
-					this.sel = copy.id;
-				} else {
-					const to = i + +what;
-					if (to >= 0 && to < l.blocks.length) l.blocks.splice(to, 0, l.blocks.splice(i, 1)[0]);
-				}
+			if (what === "del") return this.remove_block();
+			if (what !== "copy") return this.jump(+what);
+			this.arrange([this.layout.blocks.length ? Math.max(...this.layout.blocks.map((b) => b.id)) + 1 : 1], (geo) => {
+				const copy = JSON.parse(JSON.stringify(this.block()));
+				const g = geo[this.sel];
+				copy.id = Math.max(...this.layout.blocks.map((b) => b.id)) + 1;
+				this.layout.blocks.push(copy);
+				geo[copy.id] = { ...g, y: g.y + g.h + 8 };
+				this.sel = copy.id;
 			});
 		});
 	}
 
+	place_picture(side) {
+		this.arrange([this.sel], (geo) => {
+			const g = geo[this.sel];
+			const [left, right] = this.room(geo, g, [this.sel]);
+			g.x = side === "right" ? right - g.w : side === "center" ? Math.max(left, Math.min(50 - g.w / 2, right - g.w)) : left;
+			this.block().al = side;
+		});
+	}
+
 	edit(fn) {
-		if (this.block()) this.change(() => fn(this.block()));
+		if (!this.block()) return;
+		this.follow([this.sel]);
+		this.change(() => fn(this.block()));
 	}
 
 	edit_col(list, i) {
@@ -738,16 +1815,21 @@ class GreenPrintStudio {
 	pick_code(done) {
 		this.call("get_codes", { doctype: this.doctype, layout: JSON.stringify(this.layout), docname: this.docname }).then((r) => {
 			if (!r) return;
-			const list = r.groups.filter((g) => !g.main).flatMap((g) => g.rows.map((x) => ({ l: `${x.label} (${g.title})`, f: x.code })));
+			// {{ item... }} has a meaning only in a row that repeats for every item
+			const each = this.cells && this.block() && this.block().t === "table" && this.block().rows[GreenTable.range(this.block(), this.cells).r].each;
+			const groups = each ? [...r.groups.filter((g) => g.line || g.main), ...r.groups.filter((g) => !g.line && !g.main)] : r.groups.filter((g) => !g.line && !g.main);
+			const list = groups.flatMap((g) => g.rows.map((x) => ({ l: `${x.label} (${g.title})`, f: x.code })));
 			this.pick(__("Insert a Code"), list, (x) => done(x.f));
 		});
 	}
 
 	type_code(code) {
-		const box = this.$(".gpst-ins textarea[data-i=x]")[0];
+		const cell = this.cell();
+		const box = this.$(".gpst-ins textarea[data-i=x],.gpst-ins textarea[data-cell]")[0];
 		if (!box) return;
 		const at = this.caret == null ? box.value.length : Math.min(this.caret, box.value.length);
-		this.edit((b) => (b.x = box.value.slice(0, at) + code + box.value.slice(at)));
+		const text = box.value.slice(0, at) + code + box.value.slice(at);
+		this.edit((b) => (cell ? (this.cell().x = text) : (b.x = text)));
 		this.caret = at + code.length;
 	}
 
@@ -833,24 +1915,43 @@ class GreenPrintStudio {
 	}
 
 	// ---- actions ---------------------------------------------------------------------------
+	// the last change must be on the paper before it is stored
+	when_ready(fn) {
+		this.close_editor(true);
+		if (!this.pending) return fn();
+		return new Promise((done) => setTimeout(() => done(this.when_ready(fn)), 80));
+	}
+
+	keep(info, stored) {
+		this.info = info;
+		this.saved = stored;
+		this.set_dirty(JSON.stringify(this.layout) !== stored);
+	}
+
 	save() {
-		if (!this.name) return this.create();
-		return this.call("save_draft", { name: this.name, layout: JSON.stringify(this.layout) }, true).then((info) => {
-			if (!info) return;
-			this.info = info;
-			this.set_dirty(false);
-			frappe.show_alert({ message: __("Draft saved. Prints do not change until you publish."), indicator: "green" });
-			return this.reload_rows();
+		return this.when_ready(() => {
+			if (!this.name) return this.create();
+			const text = JSON.stringify(this.layout);
+			return this.call("save_draft", { name: this.name, layout: text }, true).then((info) => {
+				if (!info) return;
+				this.keep(info, text);
+				frappe.show_alert({ message: __("Saved. Prints change when you publish."), indicator: "green" });
+				return this.reload_rows();
+			});
 		});
 	}
 
 	publish() {
+		return this.when_ready(() => this.publish_now());
+	}
+
+	publish_now() {
 		if (!this.name) return this.create();
+		const text = JSON.stringify(this.layout);
 		const go = () =>
-			this.call("publish", { name: this.name, layout: JSON.stringify(this.layout) }, true).then((info) => {
+			this.call("publish", { name: this.name, layout: text }, true).then((info) => {
 				if (!info) return;
-				this.info = info;
-				this.set_dirty(false);
+				this.keep(info, text);
 				this.reload_rows();
 				frappe.show_alert({ message: info.company ? __("Published for {0}.", [info.company]) : __("Published. It is in the Print screen as {0}.", [info.print_format]), indicator: "green" }, 7);
 			});
@@ -903,11 +2004,26 @@ class GreenPrintStudio {
 		if (!list.length) return frappe.msgprint(__("There is no older published version yet."));
 		const d = new frappe.ui.Dialog({ title: __("Older Versions"), fields: [{ fieldtype: "HTML", fieldname: "box" }] });
 		d.fields_dict.box.$wrapper
-			.html(`<div class="gpst-pick">${list.map((h, i) => `<button data-n="${i}"><span>${frappe.datetime.str_to_user(h.on)}</span><small>${this.esc(h.by)}</small></button>`).join("")}</div><p class="text-muted" style="margin-top:8px">${__("It opens as a draft. Publish it to use it again.")}</p>`)
+			.html(`<div class="gpst-pick">${list.map((h, i) => `<button data-n="${i}"><span>${frappe.datetime.str_to_user(h.on)}</span><small>${this.esc(h.by)}</small></button>`).join("")}</div><p class="text-muted" style="margin-top:8px">${__("It only opens on the screen. Publish it to use it again.")}</p>`)
 			.on("click", "[data-n]", (e) => {
 				d.hide();
-				this.call("restore", { name: this.name, index: e.currentTarget.dataset.n }, true).then((info) => info && this.use(info));
+				this.call("get_version", { name: this.name, index: e.currentTarget.dataset.n }).then((layout) => layout && this.replace(layout, __("Older version opened. The back arrow brings yours back.")));
 			});
+		d.show();
+	}
+
+	// a copy that needs nothing from this app
+	save_native() {
+		if (!this.name) return this.create();
+		const d = new frappe.ui.Dialog({
+			title: __("Save as ERPNext Print Format"),
+			fields: [{ fieldtype: "Data", fieldname: "title", label: __("Name"), reqd: 1, default: `${this.name} (ERPNext)`, description: __("A copy of the published design that works without Green Print Studio. When the app is removed, all designs are kept this way automatically.") }],
+			primary_action_label: __("Save"),
+			primary_action: (v) => {
+				d.hide();
+				this.call("save_native", { name: this.name, title: v.title }, true).then((name) => name && frappe.show_alert({ message: __("{0} is now in the Print screen.", [this.esc(name)]), indicator: "green" }, 7));
+			},
+		});
 		d.show();
 	}
 
@@ -925,13 +2041,7 @@ class GreenPrintStudio {
 	}
 
 	test_pdf() {
-		if (!this.name) return this.create();
-		const go = () => {
-			const args = new URLSearchParams({ name: this.name });
-			if (this.docname) args.set("docname", this.docname);
-			window.open(`/api/method/green_print_studio.studio.draft_pdf?${args}`);
-		};
-		this.dirty ? this.save().then(go) : go();
+		this.when_ready(() => open_url_post("/api/method/green_print_studio.studio.test_pdf", { doctype: this.doctype, layout: JSON.stringify(this.layout), docname: this.docname || "" }, true));
 	}
 
 	remove() {

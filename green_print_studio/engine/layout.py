@@ -9,6 +9,7 @@ import re
 from frappe.utils import cint, cstr, flt
 
 from green_print_studio.engine.labels import LANGS, PROFILES
+from green_print_studio.engine.table import clean_table, texts
 
 DESIGNS = {
 	"compact": "Compact",
@@ -30,6 +31,7 @@ BLOCKS = {
 	"party": "Customer / Party",
 	"meta": "Number and Dates",
 	"items": "Items Table",
+	"table": "Table",
 	"totals": "Totals",
 	"words": "Amount in Words",
 	"bank": "Bank Details",
@@ -132,7 +134,25 @@ def clean(data, doctype):
 			block["id"] = max(used) + 1
 		used.add(block["id"])
 		out["blocks"].append(block)
+	# every block has its own place on the paper, or (layouts made before 1.1) the blocks simply follow each other
+	if not all("g" in b for b in out["blocks"]):
+		for block in out["blocks"]:
+			block.pop("g", None)
 	return out
+
+
+def is_free(layout):
+	return bool(layout["blocks"]) and "g" in layout["blocks"][0]
+
+
+def _place(raw):
+	"""x and w in % of the printable width, y and h in pixels from its top."""
+	try:
+		x, y, w, h = (flt(raw[k], 3) for k in ("x", "y", "w", "h"))
+	except (KeyError, TypeError):
+		return None
+	w = min(max(w, 1), 100)
+	return {"x": min(max(x, 0), round(100 - w, 3)), "y": min(max(y, 0), 30000), "w": w, "h": min(max(h, 0), 30000)}
 
 
 def _clean_block(raw, doctype):
@@ -148,6 +168,13 @@ def _clean_block(raw, doctype):
 	}
 	if cint(raw.get("bd")):
 		block["bd"] = 1
+	place = _place(raw.get("g"))
+	if place:
+		block["g"] = place
+		if cint(raw.get("fh")):  # height chosen by hand: the block is never lower than g.h
+			block["fh"] = 1
+	if kind in ("qr", "bar") and cint(raw.get("px")):
+		block["px"] = min(max(cint(raw["px"]), 14 if kind == "bar" else 40), 400)
 	if kind in ("title", "text", "terms"):
 		block["x"] = cstr(raw.get("x"))[:4000]
 	if kind in ("field", "qr", "bar"):
@@ -159,6 +186,8 @@ def _clean_block(raw, doctype):
 		block["h"] = min(max(cint(raw.get("h")) or 60, 16), 400)
 	if kind == "items":
 		block["cols"] = _columns(raw.get("cols")) or default_columns(doctype)
+	if kind == "table":
+		block.update(clean_table(raw))
 	if kind == "meta":
 		block["fields"] = _columns(raw.get("fields"))
 		block["own"] = 1 if cint(raw.get("own")) else 0
@@ -196,8 +225,20 @@ def missing_for_tax(layout, doctype):
 	if doctype not in ("Sales Invoice", "POS Invoice"):
 		return []
 	kinds = {b["t"] for b in layout["blocks"]}
+	written = ""
+	for b in layout["blocks"]:
+		if b["t"] == "table":
+			cells = [c for _i, _j, c in texts(b)]
+			written += " ".join(c.get("x", "") for c in cells)
+			kinds |= {"qr"} if any(c.get("img") == "qr" for c in cells) else set()
+			kinds |= {"items"} if any(r.get("each") for r in b["rows"]) else set()
+		elif b["t"] in ("text", "terms"):
+			written += b.get("x", "")
+	for code, kind in (("company_name", "co"), ("title", "title"), ("doc.name", "meta"), ("grand_total", "totals")):
+		if re.search(r"\{\{\s*" + re.escape(code) + r"\s*\}\}", written):
+			kinds.add(kind)
 	out = [BLOCKS[k] for k in ("co", "title", "meta", "items", "totals", "qr") if k not in kinds]
 	for b in layout["blocks"]:
-		if b["t"] == "co" and not b["show"]["vat"]:
+		if b["t"] == "co" and not b["show"]["vat"] and "company_vat" not in written:
 			out.append("Company VAT / Tax No")
 	return out
