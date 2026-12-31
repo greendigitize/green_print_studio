@@ -1,5 +1,7 @@
 from frappe import __version__ as _version
 
+from green_print_studio import __version__ as _app_version
+
 app_name = "green_print_studio"
 app_title = "Green Print Studio"
 app_publisher = "Green Digitize"
@@ -31,10 +33,13 @@ before_uninstall = "green_print_studio.install.before_uninstall"
 # "Open in Studio" in ERPNext's own Print screen
 page_js = {"print": "public/js/print_screen.js"}
 
+# drops the browser's old copy of the Studio after an update
+app_include_js = [f"/assets/green_print_studio/js/desk.js?v={_app_version}"]
+
 if not _v16:
 	# "Print Studio" in the left list. v16 shows the app on its Desktop by itself.
 	app_include_icons = ["green_print_studio/icons/green_print_studio_icons.svg"]
-	app_include_js = ["/assets/green_print_studio/js/sidebar_v15.js?v=101"]
+	app_include_js.append(f"/assets/green_print_studio/js/sidebar_v15.js?v={_app_version}")
 
 jinja = {
 	"methods": [
