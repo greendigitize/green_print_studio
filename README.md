@@ -10,8 +10,10 @@ Drag and drop print designer for ERPNext. Start from a ready design, move the bl
 
 - **Free placement**: drag company, title, party, items, totals, words, bank, QR, barcode, signatures, own text or any field to any place on the paper; dropped on another block the two swap, everything else stays where it is
 - **Free size**: pull the corners of any block, or type width and height in mm
-- **Table like in a word processor**: any number of rows and columns, merge and split, borders, colors, row heights and column widths by mouse, text or codes in every cell, images, logo and QR in a cell, paste from Excel, one row that repeats for every item, headings on every page
-- **Back, Save, Forward and Reset**: nothing changes until you save, and Reset brings the original design back
+- **Write anywhere**: double-click any text on the paper and change it; font, size, color, fill, bold, italic and underline for one text or for the whole block
+- **Table like in a word processor**: any number of rows and columns, merge and split, borders (also transparent), fonts, colors, row heights and column widths by mouse, text or codes in every cell, images, logo and QR in a cell, paste from Excel, one row that repeats for every item, headings on every page
+- **Back, Save, Forward, Save As and Reset**: nothing changes until you save, Save As keeps the original and makes a new print format, and Reset brings the original design back
+- **Full Page**: the Studio over the whole window; the tools stay beside the paper while you scroll
 - **8 ready designs**: Compact, Classic, Band, Boxed, Sidebar, Executive, Capsule and Mono, in any color, plus 80mm thermal receipt
 - **12 documents**: Quotation, Sales Order, Delivery Note, Sales Invoice, POS Invoice, Request for Quotation, Supplier Quotation, Purchase Order, Purchase Receipt, Purchase Invoice, Payment Entry and Journal Entry
 - **English, English + Arabic, English + Urdu**, with the amount in Arabic words

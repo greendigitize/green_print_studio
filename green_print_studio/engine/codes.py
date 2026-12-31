@@ -11,7 +11,7 @@ import frappe
 from frappe.utils import cint, cstr, flt, formatdate, now_datetime
 
 from green_print_studio.engine.context import format_value
-from green_print_studio.engine.labels import LABELS, PROFILES
+from green_print_studio.engine.labels import LABELS, LANGS, PROFILES
 from green_print_studio.engine.layout import BLOCKS
 from green_print_studio.engine.table import texts
 
@@ -35,6 +35,7 @@ SECRET = re.compile(r"secret|token|passw|private|certificate|csid|_key$|^key$|cs
 
 SPECIAL = {
 	"title": ("Document title", "Title of the print, for example Tax Invoice"),
+	"title_second": ("Document title in the second language", ""),
 	"company_name": ("Company name", ""),
 	"company_name_ar": ("Company name in Arabic", ""),
 	"company_address": ("Company address", ""),
@@ -47,6 +48,7 @@ SPECIAL = {
 	"net_total": ("Total before tax", ""),
 	"total_tax": ("Total VAT / Tax", ""),
 	"grand_total": ("Final total", ""),
+	"paid": ("Paid so far", ""),
 	"balance": ("Balance due", ""),
 	"currency": ("Currency", ""),
 	"amount_in_words": ("Amount in words (English)", ""),
@@ -54,6 +56,7 @@ SPECIAL = {
 	"total_qty": ("Total quantity", ""),
 	"items_count": ("Number of items", ""),
 	"bank_name": ("Bank name", ""),
+	"bank_account_name": ("Bank account name", ""),
 	"bank_account_no": ("Bank account no", ""),
 	"iban": ("IBAN", ""),
 	"issued_by": ("User who made the voucher", ""),
@@ -92,6 +95,9 @@ def special(name, data):
 	doc = data.doc
 	if name == "title":
 		return data.title[0]
+	if name == "title_second":
+		pos = LANGS.get(data.lang)
+		return data.title[pos] if pos else ""
 	if name in ("company_name", "company_name_ar", "company_address", "company_vat", "company_cr"):
 		key = {"company_name": "name", "company_name_ar": "arabic"}.get(name, name.replace("company_", ""))
 		value = data.company[key]
@@ -105,8 +111,10 @@ def special(name, data):
 		return data.money(data.total_tax)
 	if name == "grand_total":
 		return data.money(data.grand)
-	if name == "balance":
-		return data.money(doc.get("outstanding_amount"))
+	if name in ("balance", "paid"):
+		order = data.doctype == "Sales Order"
+		left = data.grand - flt(doc.get("advance_paid")) if order else flt(doc.get("outstanding_amount"))
+		return data.money(left if name == "balance" else data.grand - left)
 	if name == "currency":
 		return data.currency
 	if name == "amount_in_words":
@@ -119,8 +127,8 @@ def special(name, data):
 		return data.totals()[0][1] if data.kind == "qty" else format_value(frappe._dict(fieldtype="Float"), doc.get("total_qty"), data)
 	if name == "items_count":
 		return cstr(len(data.rows()))
-	if name in ("bank_name", "bank_account_no", "iban"):
-		return cstr((data.bank or {}).get({"bank_name": "bank"}.get(name, name)))
+	if name in ("bank_name", "bank_account_name", "bank_account_no", "iban"):
+		return cstr((data.bank or {}).get({"bank_name": "bank", "bank_account_name": "account_name"}.get(name, name)))
 	if name == "issued_by":
 		return data.user
 	if name == "today":
@@ -220,7 +228,7 @@ def code_list(doctype, data=None):
 			"rows": [
 				_entry(label, name, f'{{{{ green_value(doc, "{name}") }}}}', "Ready", value_of(name), help=note)
 				for name, (label, note) in SPECIAL.items()
-				if not (profile["kind"] in ("payment", "journal") and name in ("net_total", "total_tax", "balance", "total_qty"))
+				if not (profile["kind"] in ("payment", "journal") and name in ("net_total", "total_tax", "balance", "paid", "total_qty"))
 				and not (profile["kind"] == "journal" and name.startswith("party_"))
 			],
 		},

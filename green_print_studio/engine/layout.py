@@ -9,7 +9,7 @@ import re
 from frappe.utils import cint, cstr, flt
 
 from green_print_studio.engine.labels import LANGS, PROFILES
-from green_print_studio.engine.table import clean_table, texts
+from green_print_studio.engine.table import clean_look, clean_table, texts
 
 DESIGNS = {
 	"compact": "Compact",
@@ -168,6 +168,12 @@ def _clean_block(raw, doctype):
 	}
 	if cint(raw.get("bd")):
 		block["bd"] = 1
+	look = clean_look(raw.get("st"))
+	if look:
+		block["st"] = look
+	pieces = _pieces(raw.get("tx"))
+	if pieces:
+		block["tx"] = pieces
 	place = _place(raw.get("g"))
 	if place:
 		block["g"] = place
@@ -180,7 +186,7 @@ def _clean_block(raw, doctype):
 	if kind in ("field", "qr", "bar"):
 		block["f"] = raw.get("f") if _field(raw.get("f")) else ""
 	if raw.get("lbl"):
-		block["lbl"] = cstr(raw["lbl"])[:140]
+		block["lbl"] = cstr(raw["lbl"])[:500]
 	if kind == "logo":
 		block["url"] = raw.get("url") if re.match(r"^/files/[^<>\"'\\]+$", cstr(raw.get("url"))) and ".." not in raw["url"] else ""
 		block["h"] = min(max(cint(raw.get("h")) or 60, 16), 400)
@@ -198,6 +204,29 @@ def _clean_block(raw, doctype):
 		given = raw.get("show") if isinstance(raw.get("show"), dict) else {}
 		block["show"] = {k: cint(given.get(k, default)) and 1 for k, default in FLAGS[kind].items()}
 	return block
+
+
+def _pieces(value):
+	"""{piece: own text and look} of single words inside a block, for example the VAT number of the company."""
+	out = {}
+	for key, raw in list(value.items())[:80] if isinstance(value, dict) else []:
+		if not re.match(r"^[a-zA-Z0-9_]{1,140}$", cstr(key)) or not isinstance(raw, dict):
+			continue
+		piece = clean_look(raw)
+		if raw.get("x") is not None:
+			piece["x"] = cstr(raw["x"])[:2000]
+		if piece:
+			out[key] = piece
+	return out
+
+
+def fonts_used(layout):
+	"""Fonts besides the standard one, so that only these travel inside the print."""
+	out = set()
+	for b in layout["blocks"]:
+		looks = [b.get("st") or {}, *(b.get("tx") or {}).values(), *(c for r in b.get("rows") or [] for c in r["c"])]
+		out |= {look["ff"] for look in looks if look.get("ff")}
+	return tuple(sorted(out))
 
 
 def _columns(value):
@@ -234,6 +263,7 @@ def missing_for_tax(layout, doctype):
 			kinds |= {"items"} if any(r.get("each") for r in b["rows"]) else set()
 		elif b["t"] in ("text", "terms"):
 			written += b.get("x", "")
+		written += " ".join(p.get("x", "") for p in (b.get("tx") or {}).values())
 	for code, kind in (("company_name", "co"), ("title", "title"), ("doc.name", "meta"), ("grand_total", "totals")):
 		if re.search(r"\{\{\s*" + re.escape(code) + r"\s*\}\}", written):
 			kinds.add(kind)

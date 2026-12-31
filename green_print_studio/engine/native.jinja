@@ -1,4 +1,17 @@
-{%- macro esc(v) -%}{{ (v if v is defined and v is not none else "")|string|replace("&lt;","<")|replace("&gt;",">")|replace("&amp;","&")|e }}{%- endmacro -%}
+{#- safe text; Arabic words get their own font, because the PDF tool uses only the first font of a list -#}
+{%- macro esc(v) -%}
+{%- set t = (v if v is defined and v is not none else "")|string|replace("&lt;","<")|replace("&gt;",">")|replace("&amp;","&")|e|string -%}
+{%- if t|length != t.encode("utf-8")|length -%}
+{%- set out = [] -%}{%- set run = namespace(on=false, gap="") -%}
+{%- for c in t -%}
+{%- set ar = "\u0600" <= c <= "\u08ff" or "\ufb50" <= c <= "\ufdff" or "\ufe70" <= c <= "\ufefc" -%}
+{%- if ar -%}{%- if run.on -%}{%- set _x = out.append(run.gap) -%}{%- else -%}{%- set _x = out.append('<span class="az">') -%}{%- set run.on = true -%}{%- endif -%}{%- set run.gap = "" -%}{%- set _x = out.append(c) -%}
+{%- elif run.on and (c == " " or "\u200c" <= c <= "\u200f") -%}{%- set run.gap = run.gap ~ c -%}
+{%- else -%}{%- if run.on -%}{%- set _x = out.append("</span>" ~ run.gap) -%}{%- set run.on = false -%}{%- set run.gap = "" -%}{%- endif -%}{%- set _x = out.append(c) -%}{%- endif -%}
+{%- endfor -%}
+{%- if run.on -%}{%- set _x = out.append("</span>" ~ run.gap) -%}{%- endif -%}{{ out|join }}
+{%- else -%}{{ t }}{%- endif -%}
+{%- endmacro -%}
 {%- macro txt(v) -%}{{ esc(v)|replace("\n","<br>") }}{%- endmacro -%}
 {%- macro mny(v) -%}{{ frappe.utils.fmt_money((v or 0)|float, precision=P) }}{%- endmacro -%}
 {%- macro num(v) -%}{%- set n = frappe.utils.flt(v, 3) -%}{%- if n == n|int -%}{{ "{:,}".format(n|int) }}{%- else -%}{{ "{:,.3f}".format(n).rstrip("0") }}{%- endif -%}{%- endmacro -%}

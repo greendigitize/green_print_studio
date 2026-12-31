@@ -5,6 +5,8 @@ import functools
 import os
 import re
 
+from green_print_studio.engine.table import look_css
+
 FONTS = (
 	("GPS Sans", 400, "inter-400.woff", "woff"),
 	("GPS Sans", 700, "inter-700.woff", "woff"),
@@ -15,12 +17,13 @@ FONTS = (
 )
 
 
-@functools.lru_cache(maxsize=1)
-def font_css():
+@functools.lru_cache(maxsize=32)
+def font_css(extra=()):
 	"""Fonts travel inside the page. A PDF therefore never needs the site name to resolve on the server."""
 	folder = os.path.join(os.path.dirname(os.path.dirname(__file__)), "public", "fonts")
 	out = []
-	for family, weight, file, kind in FONTS:
+	more = [(f"GPS {key}", weight, f"{key}-{weight}.woff", "woff") for key in extra for weight in (400, 700)]
+	for family, weight, file, kind in [*FONTS, *more]:
 		with open(os.path.join(folder, file), "rb") as f:
 			data = base64.b64encode(f.read()).decode("ascii")
 		mime = "font/ttf" if kind == "truetype" else "font/woff"
@@ -28,10 +31,10 @@ def font_css():
 	return "\n".join(out)
 
 
-@functools.lru_cache(maxsize=1)
-def font_link():
+@functools.lru_cache(maxsize=32)
+def font_link(extra=()):
 	"""The same fonts as a <link>, so Frappe does not run its CSS parser over 200 KB of font data for every PDF."""
-	data = base64.b64encode(font_css().encode()).decode("ascii")
+	data = base64.b64encode(font_css(extra).encode()).decode("ascii")
 	return f'<link rel="stylesheet" href="data:text/css;base64,{data}">'
 
 
@@ -90,6 +93,7 @@ BASE = """
 .gps .fb:before,.gps .fb:after{content:"";display:table}
 .gps table.gx{table-layout:fixed;border-collapse:separate;border-spacing:0}
 .gps table.tb{table-layout:fixed;border-collapse:collapse}
+.gps .pc{-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .gps .fh{padding-bottom:12px}
 .gps .fb,.gps .fhd{page-break-inside:avoid}
 .gps .grow{page-break-inside:auto}
@@ -190,7 +194,23 @@ def css(layout):
 	color = "#000000" if thermal else "#111111" if layout["design"] == "mono" else layout["color"]
 	text = BASE + (THERMAL if thermal else DESIGN[layout["design"]])
 	light = "#ffffff" if thermal or layout["design"] == "mono" else tint(color, 0.1)
-	return _important(text.replace("$A", color).replace("$T", light).replace("$O", ink_on(color)))
+	return _important(text.replace("$A", color).replace("$T", light).replace("$O", ink_on(color)) + _own(layout))
+
+
+def _own(layout):
+	"""Look of whole blocks (.u<id>) and, stronger, of single pieces (.pc)."""
+	out = []
+	for b in layout["blocks"]:
+		look = dict(b.get("st") or {})
+		fill = look.pop("bg", None)
+		rules = ";".join(look_css(look))
+		if rules:
+			out.append(f".gps .u{b['id']},.gps .u{b['id']} *{{{rules}}}")
+		if fill:
+			out.append(f".gps .u{b['id']}{{background:{fill}}}")
+	out.append(".gps .fw .pc *{color:inherit;font-size:inherit;font-family:inherit;font-weight:inherit;font-style:inherit}")
+	out.append(".gps .fw span.az{font-family:'GPS Arabic','GPS Sans',sans-serif}")
+	return "\n".join(out) + "\n"
 
 
 def page_css(layout, repeat_header=False, height=None):

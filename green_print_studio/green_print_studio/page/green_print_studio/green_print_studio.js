@@ -68,7 +68,7 @@ class GreenWorkspaceList {
 
 // What the Table block can do with its rows, columns and cells. `s` is the selected range {r, c, r2, c2}.
 const GreenTable = {
-	look: ["al", "va", "bd", "it", "un", "sz", "fg", "bg", "nb"],
+	look: ["al", "va", "ff", "bd", "it", "un", "sz", "fg", "bg", "nb"],
 
 	make(rows, cols) {
 		return { cw: Array(cols).fill(100 / cols), rows: Array.from({ length: rows }, () => ({ h: 24, c: Array.from({ length: cols }, () => ({})) })), bw: 1, bc: "", pad: 4 };
@@ -324,14 +324,19 @@ class GreenPrintStudio {
 					<div class="gpst-pane gpst-pal"><h5>${__("Blocks")}</h5>${Object.entries(this.boot.blocks)
 						.map(([k, l]) => `<button data-t="${k}">${this.esc(__(l))}</button>`)
 						.join("")}<p>${__("Drag a block to any place on the paper, or click it to add it. Then pull its corners to change the size.")}</p></div>
-					<div class="gpst-desk"><div class="gpst-fit"><div class="gpst-paper"></div></div>
+					<div class="gpst-desk">
 						<div class="gpst-tool">
 							<button data-a="undo" title="${__("Back")} (Ctrl+Z)" aria-label="${__("Back")}"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
 							<button data-a="save" title="${__("Save")} (Ctrl+S)">${__("Save")}</button>
 							<button data-a="redo" title="${__("Forward")} (Ctrl+Y)" aria-label="${__("Forward")}"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
 							<i></i>
+							<button data-a="save_as" title="${__("Keeps this design under a new name. The original stays as it was saved")}">${__("Save As")}</button>
 							<button data-a="reset" title="${__("The design as it was after the installation")}">${__("Reset")}</button>
-						</div></div>
+							<i></i>
+							<button data-a="full" title="${__("More room for the paper")}">${__("Full Page")}</button>
+							<button data-a="publish" class="gpst-pub">${__("Publish")}</button>
+						</div>
+						<div class="gpst-fit"><div class="gpst-paper"></div></div></div>
 					<div class="gpst-pane gpst-ins"></div>
 				</div>
 			</div>
@@ -366,8 +371,7 @@ class GreenPrintStudio {
 			[__("Test PDF"), () => this.test_pdf()],
 			[__("Use as Default Print"), () => this.set_default()],
 			[__("New Layout"), () => this.create()],
-			[__("Copy this Layout"), () => this.create(true)],
-			[__("Save as ERPNext Print Format"), () => this.save_native()],
+			[__("Save As"), () => this.create(true)],
 			[__("Page Margins"), () => this.margins()],
 			[__("Older Versions"), () => this.versions()],
 			[__("Delete Layout"), () => this.remove()],
@@ -397,6 +401,12 @@ class GreenPrintStudio {
 		root.on("click", "[data-a=redo]", () => this.step(this.redo, this.undo));
 		root.on("click", "[data-a=save]", () => this.save());
 		root.on("click", "[data-a=reset]", () => this.reset());
+		root.on("click", "[data-a=save_as]", () => this.when_ready(() => this.create(true)));
+		root.on("click", "[data-a=publish]", () => this.publish());
+		root.on("click", "[data-a=full]", () => this.full(!root.hasClass("full")));
+		$(document).on("page-change", () => frappe.get_route()[0] !== "green-print-studio" && this.full(false));
+		document.addEventListener("scroll", () => this.place_panes(), true);
+		window.addEventListener("resize", () => this.place_panes());
 		root.on("click", "[data-design]", (e) => this.apply_sample(e.currentTarget.dataset.design));
 		root.on("click", "[data-t]", (e) => {
 			if (this.swallow) return;
@@ -447,6 +457,11 @@ class GreenPrintStudio {
 			if (!ctrl && !e.altKey && e.key.length === 1) return done(), this.edit_cell(s.r, s.c, e.key);
 			return;
 		}
+		if (this.piece_key()) {
+			if (key === "enter" || key === "f2") return done(), this.edit_piece(this.piece_key());
+			if (key === "escape") return done(), this.pick_piece(null);
+			if (key === "delete" || key === "backspace") return done(), this.set_piece(this.piece_key(), "");
+		}
 		if (key === "delete") done(), this.remove_block();
 	}
 
@@ -478,6 +493,40 @@ class GreenPrintStudio {
 		this.lead = null;
 		if (!this.block()) this.sel = this.cells = null;
 		this.refresh();
+	}
+
+	// the Studio over the whole window
+	full(on) {
+		if (this.root.hasClass("full") === !!on) return;
+		this.close_editor(true);
+		this.root.toggleClass("full", !!on);
+		document.body.classList.toggle("gpst-full", !!on);
+		this.$("[data-a=full]").text(on ? __("Exit Full Page") : __("Full Page"));
+		this.fit();
+	}
+
+	// The lists left and right stay beside the paper and scroll on their own
+	place_panes() {
+		if (this.placing) return;
+		this.placing = requestAnimationFrame(() => {
+			this.placing = null;
+			const work = this.$(".gpst-work")[0];
+			if (!work || !work.offsetParent) return;
+			let box = work.parentElement;
+			while (box && box !== document.body && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+			const own = box && box !== document.body && box !== document.documentElement ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+			const from = Math.max(0, own.top);
+			let head = from;
+			if (!this.root.hasClass("full")) {
+				document.querySelectorAll(".navbar, .page-head").forEach((el) => {
+					const r = el.getBoundingClientRect();
+					if (r.height && r.top <= from + 80 && r.bottom > head && /sticky|fixed/.test(getComputedStyle(el).position)) head = r.bottom;
+				});
+			}
+			const top = Math.max(work.getBoundingClientRect().top, head);
+			this.root[0].style.setProperty("--gpst-top", `${Math.round(head - own.top)}px`);
+			this.root[0].style.setProperty("--gpst-high", `${Math.max(220, Math.round(Math.min(own.bottom, window.innerHeight, work.getBoundingClientRect().bottom) - top - 6))}px`);
+		});
 	}
 
 	// ---- opening ---------------------------------------------------------------------------
@@ -606,6 +655,8 @@ class GreenPrintStudio {
 			$(this.paper).removeClass("busy");
 			this.mark();
 			this.fit();
+			// the pane shows what is on the paper now, but never takes a box away while someone types in it
+			if (this.block() && !$(document.activeElement).closest(".gpst-ins").filter((_, el) => $(document.activeElement).is("textarea,input[type=text],input[type=number],input[type=color],input[type=range]")).length) this.inspector();
 			if (this.want_cell) {
 				const [row, col] = this.want_cell;
 				this.want_cell = null;
@@ -619,10 +670,12 @@ class GreenPrintStudio {
 		const m = this.layout.margins;
 		root.innerHTML = `<style>:host{all:initial}${r.css}
 			.sheet{position:relative;width:${thermal ? "80mm" : "210mm"};min-height:${thermal ? "60mm" : "297mm"};padding:${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm;box-sizing:border-box}
-			[data-i]{position:relative;cursor:grab;user-select:none;-webkit-user-select:none}
+			[data-i]{position:relative;cursor:move;user-select:none;-webkit-user-select:none}
 			[data-i]:hover{outline:1.5px dashed #e4553d;outline-offset:1px}
 			[data-i].sel{outline:2px solid #e4553d;outline-offset:1px}
-			.grip{position:absolute;left:50%;margin-left:-26px;top:-25px;width:52px;text-align:center;background:#e4553d;color:#fff;font:700 11px/19px sans-serif;border-radius:6px;cursor:grab;touch-action:none;z-index:6}
+			.grip{position:absolute;left:50%;margin-left:-26px;top:-25px;width:52px;text-align:center;background:#e4553d;color:#fff;font:700 11px/19px sans-serif;border-radius:6px;cursor:move;touch-action:none;z-index:6}
+			[data-i].sel [data-p]{cursor:text}[data-i].sel [data-p]:hover{outline:1px solid #92D050;outline-offset:1px}
+			[data-p].ps{outline:2px solid #3d8a1f!important;outline-offset:1px;background-color:rgba(146,208,80,.25)}
 			.hz{position:absolute;width:11px;height:11px;margin:-6px;background:#fff;border:2px solid #e4553d;border-radius:3px;box-sizing:border-box;touch-action:none;z-index:5}
 			.hz::after{content:"";position:absolute;inset:-6px}
 			.cl,.rl{position:absolute;z-index:4;touch-action:none}
@@ -645,6 +698,7 @@ class GreenPrintStudio {
 	mark() {
 		this.shadow.querySelectorAll(".grip,.hz,.cl,.rl").forEach((el) => el.remove());
 		this.shadow.querySelectorAll("td.cs").forEach((el) => el.classList.remove("cs"));
+		this.shadow.querySelectorAll(".ps").forEach((el) => el.classList.remove("ps"));
 		let chosen = null;
 		this.shadow.querySelectorAll("[data-i]").forEach((el) => {
 			const on = +el.dataset.i === this.sel;
@@ -653,6 +707,7 @@ class GreenPrintStudio {
 		});
 		if (chosen) {
 			const b = this.block();
+			if (this.piece_key()) chosen.querySelectorAll(`[data-p="${this.piece_key()}"]`).forEach((el) => el.classList.add("ps"));
 			let html = `<span class="grip">${__("Drag")}</span>`;
 			for (const d of ["nw", "n", "ne", "e", "se", "s", "sw", "w"]) {
 				const x = d.includes("w") ? 0 : d.includes("e") ? 100 : 50;
@@ -682,8 +737,12 @@ class GreenPrintStudio {
 	}
 
 	select(id, cells) {
-		if (id !== this.sel) this.caret = null;
+		if (id !== this.sel) {
+			this.caret = null;
+			this.$(".gpst-ins").scrollTop(0);
+		}
 		this.sel = id;
+		this.piece = null;
 		this.cells = cells || null;
 		this.mark();
 		this.inspector();
@@ -694,9 +753,10 @@ class GreenPrintStudio {
 		const width = desk.clientWidth - 2 * parseFloat(getComputedStyle(desk).paddingLeft);
 		const w = this.paper.offsetWidth;
 		if (!w || width <= 0) return;
-		const z = Math.min(1.15, width / w, this.layout && this.layout.paper === "80mm" ? 1.15 : 9);
+		const z = Math.min(this.root.hasClass("full") ? 1.6 : 1.15, width / w);
 		this.paper.style.transform = `scale(${z})`;
 		this.$(".gpst-fit").css({ width: w * z, height: this.paper.offsetHeight * z });
+		this.place_panes();
 	}
 
 	// ---- blocks ----------------------------------------------------------------------------
@@ -1078,15 +1138,33 @@ class GreenPrintStudio {
 			if (path.some((n) => n.classList && (n.classList.contains("grip") || n.classList.contains("hz")))) return;
 			const el = block_of(path);
 			const id = el ? +el.dataset.i : null;
-			if (id !== null && id === this.sel && this.block().t === "table") {
+			if (id !== null && id === this.sel) {
+				if (this.block().t !== "table") {
+					const piece = path.find((n) => n.dataset && n.dataset.p);
+					return this.pick_piece(piece ? piece.dataset.p : null);
+				}
 				if (e.pointerType !== "mouse" && cell_of(path)) this.pick_cells(cell_of(path));
 				return;
 			}
 			this.select(id, el && cell_of(path));
 		});
 		this.shadow.addEventListener("dblclick", (e) => {
-			const cell = cell_of(e.composedPath());
-			if (cell && this.cells) this.edit_cell(cell.r, cell.c);
+			const path = e.composedPath();
+			const cell = cell_of(path);
+			const b = this.block();
+			if (!b || (this.editor && path.includes(this.editor.box))) return;
+			if (b.t === "table") return cell && this.edit_cell(cell.r, cell.c);
+			if (b.t === "logo") return this.$(".gpst-ins [data-a=image]").trigger("click");
+			if (b.t === "qr" || b.t === "bar" || (b.t === "field" && !b.f)) return this.$(".gpst-ins [data-a=field]").trigger("click");
+			const el = block_of(path);
+			if (!el) return;
+			// beside the words: the nearest ones
+			const near = (n) => {
+				const q = n.getBoundingClientRect();
+				return Math.max(q.top - e.clientY, 0, e.clientY - q.bottom) * 4 + Math.max(q.left - e.clientX, 0, e.clientX - q.right);
+			};
+			const piece = path.find((n) => n.dataset && n.dataset.p) || [...el.querySelectorAll("[data-p]")].sort((x, y) => near(x) - near(y))[0];
+			if (piece) this.edit_piece(piece.dataset.p, piece);
 		});
 		window.addEventListener("pointermove", (e) => this.drag_move(e));
 		window.addEventListener("pointerup", (e) => this.drag_end(e));
@@ -1357,43 +1435,65 @@ class GreenPrintStudio {
 		const td = this.shadow.querySelector(`[data-i="${b.id}"] td[data-r="${r}"][data-k="${c}"]`);
 		if (!td) return;
 		this.pick_cells({ r, c, r2: r, c2: c });
+		this.open_editor(td, {
+			value: b.rows[r].c[c].x || "",
+			typed,
+			commit: (text) => {
+				const now = this.layout.blocks.find((x) => x.id === b.id);
+				if (now && now.rows[r] && now.rows[r].c[c]) this.edit((t) => (t.rows[r].c[c].x = text));
+			},
+			next: (key, back) => {
+				if (key === "Tab") this.next_cell(back ? -1 : 1, true);
+				else if (r + 1 < b.rows.length) this.pick_cells({ r: r + 1, c, r2: r + 1, c2: c });
+			},
+			paste: (text) => this.edit((t) => GreenTable.paste(t, r, c, text)),
+		});
+	}
+
+	// A small writing box exactly over `el`. commit(text) is called when something was changed.
+	open_editor(el, o) {
 		const page = this.shadow.querySelector(".fw");
 		const base = page.getBoundingClientRect();
 		const z = base.width / page.offsetWidth;
-		const at = td.getBoundingClientRect();
+		const at = el.getBoundingClientRect();
+		const look = getComputedStyle(el);
+		const light = (look.color.match(/\d+/g) || [0, 0, 0]).slice(0, 3).reduce((a, v) => a + +v, 0) > 600;
 		const box = document.createElement("textarea");
 		box.className = "cell-edit";
-		box.value = typed == null ? b.rows[r].c[c].x || "" : typed;
-		const width = Math.max(at.width / z, 150);
-		box.style.cssText = `left:${Math.min((at.left - base.left) / z, page.offsetWidth - width)}px;top:${(at.top - base.top) / z}px;width:${width}px;height:${Math.max(at.height / z, 30)}px`;
+		box.value = o.typed == null ? o.value : o.typed;
+		const width = Math.min(Math.max(at.width / z + 26, 170), page.offsetWidth);
+		box.style.cssText = `left:${Math.max(0, Math.min((at.left - base.left) / z - 3, page.offsetWidth - width))}px;top:${(at.top - base.top) / z - 3}px;width:${width}px;font-size:${Math.max(11, parseFloat(look.fontSize))}px;font-family:${look.fontFamily};font-weight:${look.fontWeight};color:${look.color};background:${light ? "#33413c" : "#fff"}`;
 		page.appendChild(box);
-		this.editor = { box, id: b.id, r, c };
-		const grow = () => (box.style.height = `${Math.max(at.height / z, box.scrollHeight + 4)}px`);
+		const least = Math.max(at.height / z + 6, 26);
+		const grow = () => ((box.style.height = "0"), (box.style.height = `${Math.max(least, box.scrollHeight + 4)}px`));
+		this.editor = { box, value: o.value, commit: o.commit };
 		box.addEventListener("input", grow);
 		box.addEventListener("keydown", (e) => {
-			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") return;
+			const ctrl = e.ctrlKey || e.metaKey;
+			if (ctrl && e.key.toLowerCase() === "s") return;
 			e.stopPropagation();
 			if (e.key === "Escape") return this.close_editor();
-			if (e.key === "Enter" && (e.altKey || e.shiftKey)) {
+			if (e.key === "Enter" && !ctrl && (e.altKey || e.shiftKey || o.lines)) {
 				if (e.altKey) (e.preventDefault(), box.setRangeText("\n", box.selectionStart, box.selectionEnd, "end"), grow());
 				return;
 			}
 			if (e.key !== "Enter" && e.key !== "Tab") return;
 			e.preventDefault();
 			this.close_editor(true);
-			if (e.key === "Tab") this.next_cell(e.shiftKey ? -1 : 1, true);
-			else if (r + 1 < b.rows.length) this.pick_cells({ r: r + 1, c, r2: r + 1, c2: c });
+			if (o.next) o.next(e.key, e.shiftKey);
 		});
 		box.addEventListener("paste", (e) => {
 			e.stopPropagation();
 			const text = e.clipboardData.getData("text/plain");
-			if (!text.includes("\t")) return;
+			if (!o.paste || !text.includes("\t")) return;
 			e.preventDefault();
 			this.close_editor();
-			this.edit((t) => GreenTable.paste(t, r, c, text));
+			o.paste(text);
 		});
+		box.addEventListener("copy", (e) => e.stopPropagation());
 		box.addEventListener("blur", () => this.editor && this.editor.box === box && this.close_editor(true));
 		box.focus({ preventScroll: true });
+		if (o.typed == null) box.select();
 		grow();
 	}
 
@@ -1403,12 +1503,127 @@ class GreenPrintStudio {
 		this.editor = null;
 		const text = e.box.value;
 		e.box.remove();
-		const b = this.layout.blocks.find((x) => x.id === e.id);
-		if (!keep || !b || !b.rows[e.r] || !b.rows[e.r].c[e.c] || (b.rows[e.r].c[e.c].x || "") === text) return;
-		this.remember();
-		this.layout.blocks.find((x) => x.id === e.id).rows[e.r].c[e.c].x = text;
-		this.follow([e.id]);
-		this.refresh();
+		if (keep && text !== e.value) e.commit(text);
+	}
+
+	// ---- words inside a block ----------------------------------------------------------------
+	// Every text of a block is a piece with a name. Own words and look are kept in b.tx[name]; the text and the heading of
+	// a block have their own places (b.x, b.lbl).
+	piece_key() {
+		return this.piece && this.piece.id === this.sel ? this.piece.key : null;
+	}
+
+	piece_el(key) {
+		return this.shadow.querySelector(`[data-i="${this.sel}"] [data-p="${key}"]`);
+	}
+
+	pick_piece(key) {
+		this.piece = key ? { id: this.sel, key } : null;
+		this.caret = null;
+		this.mark();
+		this.inspector();
+		if (key) this.$(".gpst-ins").scrollTop(0);
+	}
+
+	edit_piece(key, el) {
+		el = el || this.piece_el(key);
+		if (!el || this.pending) return;
+		this.close_editor(true);
+		this.pick_piece(key);
+		const id = this.sel;
+		this.open_editor(el, {
+			value: el.dataset.e,
+			lines: key === "x" && this.block().t !== "title",
+			commit: (text) => this.sel === id && this.set_piece(key, text, el.dataset.o),
+		});
+	}
+
+	// `first` = the words the block writes by itself
+	piece_text(b, key, text, first) {
+		b.tx = b.tx || {};
+		const own = (b.tx[key] = b.tx[key] || {});
+		delete own.x;
+		if (key === "x") b.x = text;
+		else if (key === "lbl" && text) b.lbl = text;
+		else if (text !== first) own.x = text;
+		this.tidy_piece(b, key);
+	}
+
+	tidy_piece(b, key) {
+		const own = b.tx && b.tx[key];
+		if (!own) return;
+		Object.keys(own).forEach((k) => k !== "x" && !own[k] && delete own[k]);
+		if (!Object.keys(own).length) delete b.tx[key];
+		if (!Object.keys(b.tx).length) delete b.tx;
+	}
+
+	set_piece(key, text, first) {
+		const el = this.piece_el(key);
+		const base = first == null ? el && el.dataset.o : first;
+		this.edit((b) => this.piece_text(b, key, text, base));
+	}
+
+	// ---- font, size, color -------------------------------------------------------------------
+	look_pane(scope, look, el) {
+		const seen = el ? getComputedStyle(el) : {};
+		const hex = (v, none) => {
+			const m = (v || "").match(/[\d.]+/g);
+			return m && !(m.length > 3 && +m[3] === 0) ? "#" + m.slice(0, 3).map((n) => (+n).toString(16).padStart(2, "0")).join("") : none;
+		};
+		const bold = look.bd ? look.bd === 1 : scope !== "cell" && +seen.fontWeight >= 600;
+		const tick = (k, l, on) => `<button data-lt="${k}" class="${on ? "on" : ""}">${l}</button>`;
+		const color = (k, l, now) => `<label>${l}<span class="gpst-pair"><input type="color" data-lk="${k}" value="${look[k] || now}"><button data-lx="${k}" title="${__("Automatic")}">×</button></span></label>`;
+		return `<div class="gpst-look" data-scope="${scope}">
+			<div class="gpst-two"><label>${__("Font")}<select data-lk="ff"><option value="">${__("Standard")}</option>${Object.entries(this.boot.fonts).map(([k, l]) => `<option value="${k}" ${look.ff === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+			<label>${__("Text size")}<input type="number" min="5" max="90" data-lk="sz" placeholder="${seen.fontSize ? Math.round(parseFloat(seen.fontSize)) : ""}" value="${look.sz || ""}"></label></div>
+			<div class="gpst-seg">${tick("bd", "<b>B</b>", bold)}${tick("it", "<i>I</i>", look.it)}${tick("un", "<u>U</u>", look.un)}</div>
+			<div class="gpst-two">${color("fg", __("Text color"), hex(seen.color, "#111111"))}${color("bg", __("Fill color"), "#ffffff")}</div></div>`;
+	}
+
+	bind_look(pane) {
+		const change = (e, fn) => {
+			const scope = e.currentTarget.closest("[data-scope]").dataset.scope;
+			if (scope === "cell") return this.style_cells(fn);
+			const key = this.piece_key();
+			this.edit((b) => {
+				if (scope === "piece") {
+					b.tx = b.tx || {};
+					fn((b.tx[key] = b.tx[key] || {}));
+					this.tidy_piece(b, key);
+				} else {
+					fn((b.st = b.st || {}));
+					Object.keys(b.st).forEach((k) => !b.st[k] && delete b.st[k]);
+					if (!Object.keys(b.st).length) delete b.st;
+				}
+			});
+		};
+		pane.on("change", "[data-lk]", (e) => {
+			const { value, dataset } = e.currentTarget;
+			change(e, (o) => (o[dataset.lk] = dataset.lk === "sz" ? parseInt(value) || 0 : value));
+		});
+		pane.on("click", "[data-lx]", (e) => {
+			e.preventDefault();
+			const k = e.currentTarget.dataset.lx;
+			change(e, (o) => delete o[k]);
+		});
+		pane.on("click", "[data-lt]", (e) => {
+			const k = e.currentTarget.dataset.lt;
+			const on = e.currentTarget.classList.contains("on");
+			const cell = e.currentTarget.closest("[data-scope]").dataset.scope === "cell";
+			if (k === "bd" && !cell) this.block().bd && delete this.block().bd;
+			change(e, (o) => (o[k] = on ? (k === "bd" && !cell ? 2 : 0) : 1));
+		});
+	}
+
+	piece_pane(b) {
+		const key = this.piece_key();
+		const el = key && this.piece_el(key);
+		if (!el) return "";
+		const own = (b.tx && b.tx[key]) || {};
+		const mine = Object.keys(own).length || (key === "lbl" && b.lbl);
+		return `<h5>${__("Selected Text")}</h5><textarea data-piece rows="${key === "x" ? 5 : 2}">${this.esc(el.dataset.e)}</textarea>
+			<button data-a="insert_code">${__("Insert a Code")}</button>${this.look_pane("piece", own, el)}
+			${mine ? `<button data-a="piece_auto">${__("Back to original")}</button>` : ""}`;
 	}
 
 	table_act(what) {
@@ -1439,7 +1654,6 @@ class GreenPrintStudio {
 				go(at(g.r, g.c), (t) => GreenTable.merge(t, g));
 			},
 			split: () => go(null, (t) => GreenTable.split(t, g)),
-			even: () => go(null, (t) => (t.cw = t.cw.map(() => 100 / t.cw.length))),
 			img_up: () => this.upload((url) => this.style_cells((c) => Object.assign(c, { img: url, ih: c.ih || 40 }))),
 			img_logo: () => this.style_cells((c) => Object.assign(c, { img: "logo", ih: c.ih || 40 })),
 			img_qr: () => this.style_cells((c) => Object.assign(c, { img: "qr", ih: c.ih || 90 })),
@@ -1466,22 +1680,20 @@ class GreenPrintStudio {
 	table_pane(b) {
 		const cell = this.cell();
 		const table = `<h5>${__("Whole Table")}</h5><div class="gpst-two"><label>${__("Line thickness")}<input type="number" min="0" max="6" step="0.5" data-tb="bw" value="${b.bw}"></label><label>${__("Cell space")}<input type="number" min="0" max="40" data-tb="pad" value="${b.pad}"></label></div>
-			<div class="gpst-two"><label>${__("Line color")}<input type="color" data-tb="bc" value="${b.bc || this.layout.color}"></label><button data-x="even">${__("Equal columns")}</button></div>`;
-		if (!cell) return `<p>${__("Click a cell to change it. Double-click to write in it. Pull over several cells to select them.")}</p>${table.replace('data-x="even"', "data-even")}`;
+			<label>${__("Line color")}</label><div class="gpst-two"><input type="color" data-tb="bc" value="${b.bc && b.bc !== "transparent" ? b.bc : this.layout.color}" aria-label="${__("Line color")}"><button data-tw="clear" class="${b.bc === "transparent" ? "on" : ""}">${__("Transparent")}</button></div>
+			<button data-tw="even">${__("Equal columns")}</button>`;
+		if (!cell) return `<p>${__("Click a cell to change it. Double-click to write in it. Pull over several cells to select them.")}</p>${table}`;
 		const g = GreenTable.range(b, this.cells);
 		const row = b.rows[g.r];
 		const one = GreenTable.cells(b, this.cells).length === 1;
 		const seg = (k, list) => `<div class="gpst-seg">${list.map(([v, l, t]) => `<button data-cp="${k}" data-v="${v}" title="${t || l}" class="${(cell[k] || "") === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
-		const tick = (k, l) => `<button data-ct="${k}" class="${cell[k] ? "on" : ""}">${l}</button>`;
 		const act = (...list) => `<div class="gpst-seg">${list.map(([k, l]) => `<button data-x="${k}">${l}</button>`).join("")}</div>`;
 		const side = (k, l) => `<button data-side="${k}" class="${(cell.nb || "").includes(k) ? "" : "on"}">${l}</button>`;
-		const color = (k, l, none) => `<label>${l}<span class="gpst-pair"><input type="color" data-cc="${k}" value="${cell[k] || none}"><button data-cx="${k}" title="${__("Automatic")}">×</button></span></label>`;
 		return `<h5>${one ? __("Cell {0}", [String.fromCharCode(65 + g.c) + (g.r + 1)]) : __("{0} rows x {1} columns", [g.r2 - g.r + 1, g.c2 - g.c + 1])}</h5>
 			${one ? `<textarea data-cell rows="3" placeholder="${__("Text or codes")}">${this.esc(cell.x)}</textarea><button data-a="insert_code">${__("Insert a Code")}</button>` : ""}
 			${seg("al", [["", __("Left")], ["center", __("Center")], ["right", __("Right")]])}
 			${seg("va", [["", __("Top")], ["middle", __("Middle")], ["bottom", __("Bottom")]])}
-			<div class="gpst-seg">${tick("bd", "<b>B</b>")}${tick("it", "<i>I</i>")}${tick("un", "<u>U</u>")}<input type="number" min="5" max="60" data-sz placeholder="${__("Size")}" title="${__("Text size")}" value="${cell.sz || ""}"></div>
-			<div class="gpst-two">${color("fg", __("Text color"), "#111111")}${color("bg", __("Fill color"), "#ffffff")}</div>
+			${this.look_pane("cell", cell, this.shadow.querySelector(`[data-i="${b.id}"] td[data-r="${g.r}"][data-k="${g.c}"]`))}
 			<label>${__("Image in cell")}</label>${act(["img_up", __("Upload")], ["img_logo", __("Logo")])}${act(["img_qr", "QR"], ...(row.each ? [["img_item", __("Item image")]] : []), ...(cell.img ? [["img_no", __("Remove")]] : []))}
 			${cell.img ? `<label>${__("Image height")}<input type="range" min="8" max="300" data-ih value="${cell.ih || 40}"></label>` : ""}
 			<label>${__("Lines")}</label><div class="gpst-seg">${side("t", "⊤")}${side("b", "⊥")}${side("l", "⊢")}${side("r", "⊣")}</div>${act(["lines_all", __("All")], ["lines_no", __("None")])}
@@ -1495,28 +1707,19 @@ class GreenPrintStudio {
 
 	bind_table_pane(pane) {
 		pane.on("click", "[data-x]", (e) => this.table_act(e.currentTarget.dataset.x));
-		pane.on("click", "[data-even]", () => this.edit((b) => (b.cw = b.cw.map(() => 100 / b.cw.length))));
+		pane.on("click", "[data-tw]", (e) => {
+			const even = e.currentTarget.dataset.tw === "even";
+			this.edit((b) => (even ? (b.cw = b.cw.map(() => 100 / b.cw.length)) : (b.bc = b.bc === "transparent" ? "" : "transparent")));
+		});
 		pane.on("click", "[data-cp]", (e) => {
 			const d = e.currentTarget.dataset;
 			this.style_cells((c) => (c[d.cp] = d.v));
-		});
-		pane.on("click", "[data-ct]", (e) => {
-			const k = e.currentTarget.dataset.ct;
-			const on = this.cell()[k] ? 0 : 1;
-			this.style_cells((c) => (c[k] = on));
 		});
 		pane.on("click", "[data-side]", (e) => {
 			const k = e.currentTarget.dataset.side;
 			const on = !e.currentTarget.classList.contains("on");
 			this.edit((b) => GreenTable.border(b, this.cells, k, on));
 		});
-		pane.on("change", "[data-cc]", (e) => this.style_cells((c) => (c[e.target.dataset.cc] = e.target.value)));
-		pane.on("click", "[data-cx]", (e) => {
-			e.preventDefault();
-			const k = e.currentTarget.dataset.cx;
-			this.style_cells((c) => delete c[k]);
-		});
-		pane.on("change", "[data-sz]", (e) => this.style_cells((c) => (c.sz = parseInt(e.target.value) || 0)));
 		pane.on("change", "[data-ih]", (e) => this.style_cells((c) => c.img && (c.ih = +e.target.value)));
 		pane.on("change", "[data-tb]", (e) => this.edit((b) => (b[e.target.dataset.tb] = e.target.type === "color" ? e.target.value : +e.target.value || 0)));
 		pane.on("change", "[data-rh]", (e) => {
@@ -1561,7 +1764,10 @@ class GreenPrintStudio {
 			html = `<h5>${__("Settings")}</h5><p>${__("Click a block on the paper to change it. Drag it onto another block to swap the two, or onto a free place.")}</p><button data-a="tidy">${__("Remove Empty Gaps")}</button>`;
 		} else {
 			html = `<h5>${this.esc(__(this.boot.blocks[b.t]))}</h5>`;
-			if (["title", "text", "terms"].includes(b.t)) {
+			const piece = this.piece_pane(b);
+			html += piece;
+			if (!piece && this.shadow.querySelector(`[data-i="${b.id}"] [data-p]`)) html += `<p>${__("Double-click a text on the paper to write in it. One click chooses it for font, size and color.")}</p>`;
+			if (!piece && ["title", "text", "terms"].includes(b.t)) {
 				html += `<label>${__("Text")}</label><textarea data-i="x" rows="${b.t === "title" ? 2 : 5}" placeholder="${b.t === "title" ? __("Automatic title") : b.t === "terms" ? __("Terms of the voucher") : ""}">${this.esc(b.x)}</textarea>
 					<button data-a="insert_code">${__("Insert a Code")}</button>`;
 			}
@@ -1597,12 +1803,14 @@ class GreenPrintStudio {
 				.map((k) => `<label class="ck"><input type="checkbox" data-flag="${k}" ${b.show[k] ? "checked" : ""}>${this.esc(this.flag_label(b.t, k))}</label>`)
 				.join("");
 			const picture = this.is_picture(b);
-			html += `${b.t === "table" ? `<h5>${__("Table Block")}</h5>` : ""}<div class="gpst-two"><label>${__("Width (mm)")}<input type="number" min="5" data-mm="w"></label><label>${__("Height (mm)")}<input type="number" min="2" data-mm="h"></label></div>
+			if (!["qr", "logo", "bar", "line", "gap"].includes(b.t)) {
+				html += `<h5>${__("Whole Block")}</h5>${this.look_pane("block", Object.assign({}, b.bd ? { bd: 1 } : {}, b.st), this.shadow.querySelector(`[data-i="${b.id}"]`))}`;
+			}
+			html += `<div class="gpst-two"><label>${__("Width (mm)")}<input type="number" min="5" data-mm="w"></label><label>${__("Height (mm)")}<input type="number" min="2" data-mm="h"></label></div>
 				${b.fh ? `<button data-a="auto_height">${__("Automatic height")}</button>` : ""}
 				${picture ? "" : `<div class="gpst-seg"><button data-w="full">${__("Full")}</button><button data-w="half">${__("Half")}</button></div>`}
 				${b.t === "table" ? "" : `<label>${__("Position")}</label>${seg("al", picture && b.g && !b.al ? "own" : b.al, [["", __("Left")], ["center", __("Center")], ["right", __("Right")]])}
 				<label>${__("Size")}</label>${seg("sz", b.sz, [["s", __("Small")], ["", __("Normal")], ["l", __("Large")]])}`}
-				<label class="ck"><input type="checkbox" data-bold ${b.bd ? "checked" : ""}>${__("Bold")}</label>
 				<div class="gpst-seg"><button data-m="-1">${__("Up")}</button><button data-m="1">${__("Down")}</button></div>
 				<div class="gpst-seg"><button data-m="copy">${__("Copy")}</button><button data-m="del" class="del">${__("Remove")}</button></div>`;
 		}
@@ -1646,6 +1854,13 @@ class GreenPrintStudio {
 			field_auto: () => this.edit((b) => (b.f = "")),
 			image: () => this.upload((url) => this.edit((b) => (b.url = url))),
 			tidy: () => this.tidy(),
+			piece_auto: () => {
+				const key = this.piece_key();
+				this.edit((b) => {
+					if (b.tx) delete b.tx[key];
+					if (key === "lbl") b.lbl = "";
+				});
+			},
 			auto_height: () => this.edit((b) => delete b.fh),
 			image_clear: () => this.edit((b) => (b.url = "")),
 			add_col: () => {
@@ -1670,6 +1885,7 @@ class GreenPrintStudio {
 		};
 		pane.on("click", "[data-a]", (e) => act[e.currentTarget.dataset.a]());
 		this.bind_table_pane(pane);
+		this.bind_look(pane);
 		pane.on("click", "[data-p]", (e) => {
 			const { p, v } = e.currentTarget.dataset;
 			if (p === "al" && this.is_picture(this.block())) return this.place_picture(v);
@@ -1701,8 +1917,20 @@ class GreenPrintStudio {
 		pane.on("click", "[data-c]", (e) => this.change((l) => (l.color = e.currentTarget.dataset.c)));
 		pane.on("change", "[data-pick]", (e) => this.change((l) => (l.color = e.target.value)));
 		pane.on("change", "[data-flag]", (e) => this.edit((b) => (b.show[e.target.dataset.flag] = e.target.checked ? 1 : 0)));
-		pane.on("change", "[data-bold]", (e) => this.edit((b) => (b.bd = e.target.checked ? 1 : 0)));
 		pane.on("focusin", "textarea,input[type=text],input[type=range]", () => (this.typing = false));
+		pane.on("input", "[data-piece]", (e) => {
+			const key = this.piece_key();
+			const el = key && this.piece_el(key);
+			if (!el) return;
+			if (!this.typing) {
+				this.remember();
+				this.first = el.dataset.o;
+			}
+			this.typing = true;
+			this.piece_text(this.block(), key, e.target.value, this.first);
+			this.follow([this.sel]);
+			this.refresh({ keep_inspector: true, wait: 350 });
+		});
 		pane.on("input", "[data-cell]", (e) => {
 			if (!this.cell()) return;
 			if (!this.typing) this.remember();
@@ -1725,7 +1953,7 @@ class GreenPrintStudio {
 			this.follow([this.sel]);
 			this.refresh({ keep_inspector: true, wait: 350 });
 		});
-		pane.on("focusout", "textarea[data-i=x],textarea[data-cell]", (e) => (this.caret = e.target.selectionEnd));
+		pane.on("focusout", "textarea[data-i=x],textarea[data-cell],textarea[data-piece]", (e) => (this.caret = e.target.selectionEnd));
 		pane.on("click", "[data-move]", (e) => {
 			const d = e.currentTarget.dataset;
 			this.edit((b) => {
@@ -1816,7 +2044,8 @@ class GreenPrintStudio {
 		this.call("get_codes", { doctype: this.doctype, layout: JSON.stringify(this.layout), docname: this.docname }).then((r) => {
 			if (!r) return;
 			// {{ item... }} has a meaning only in a row that repeats for every item
-			const each = this.cells && this.block() && this.block().t === "table" && this.block().rows[GreenTable.range(this.block(), this.cells).r].each;
+			const b = this.block();
+			const each = b && (b.t === "table" ? this.cells && b.rows[GreenTable.range(b, this.cells).r].each : b.t === "items" && /^c_/.test(this.piece_key() || ""));
 			const groups = each ? [...r.groups.filter((g) => g.line || g.main), ...r.groups.filter((g) => !g.line && !g.main)] : r.groups.filter((g) => !g.line && !g.main);
 			const list = groups.flatMap((g) => g.rows.map((x) => ({ l: `${x.label} (${g.title})`, f: x.code })));
 			this.pick(__("Insert a Code"), list, (x) => done(x.f));
@@ -1825,11 +2054,13 @@ class GreenPrintStudio {
 
 	type_code(code) {
 		const cell = this.cell();
-		const box = this.$(".gpst-ins textarea[data-i=x],.gpst-ins textarea[data-cell]")[0];
+		const box = this.$(".gpst-ins textarea[data-i=x],.gpst-ins textarea[data-cell],.gpst-ins textarea[data-piece]")[0];
 		if (!box) return;
 		const at = this.caret == null ? box.value.length : Math.min(this.caret, box.value.length);
 		const text = box.value.slice(0, at) + code + box.value.slice(at);
-		this.edit((b) => (cell ? (this.cell().x = text) : (b.x = text)));
+		const key = this.piece_key();
+		if (key) this.set_piece(key, text);
+		else this.edit((b) => (cell ? (this.cell().x = text) : (b.x = text)));
 		this.caret = at + code.length;
 	}
 
@@ -1964,21 +2195,25 @@ class GreenPrintStudio {
 
 	create(copy) {
 		const d = new frappe.ui.Dialog({
-			title: copy ? __("Copy this Layout") : __("New Layout"),
+			title: copy ? __("Save As") : __("New Layout"),
 			fields: [
-				{ fieldtype: "Data", fieldname: "title", label: __("Name"), reqd: 1, default: copy && this.name ? `${this.name} ${__("Copy")}` : "", description: __("This name appears in the Print screen") },
+				{ fieldtype: "Data", fieldname: "title", label: __("Name"), reqd: 1, default: copy && this.name ? `${this.name} 2` : "", description: __("This name appears in the Print screen") },
 				{ fieldtype: "Link", fieldname: "company", label: __("Only for Company"), options: "Company", description: __("Optional. Vouchers of this company then use it automatically in place of the general layout.") },
+				{ fieldtype: "Check", fieldname: "publish", label: __("Show it in the Print screen now"), default: 1 },
+				...(copy && this.name ? [{ fieldtype: "HTML", options: `<p class="text-muted">${__("{0} stays exactly as it was last saved. The new one also stays in ERPNext when the app is removed.", [`<b>${this.esc(this.name)}</b>`])}</p>` }] : []),
 			],
-			primary_action_label: __("Create"),
-			primary_action: (v) => {
+			primary_action_label: copy ? __("Save As") : __("Create"),
+			primary_action: async (v) => {
+				const layout = copy || !this.name ? this.layout : await this.call("get_sample", { doctype: this.doctype });
+				if (!layout) return;
+				const text = JSON.stringify(layout);
+				let info = await this.call("create", { doctype: this.doctype, title: v.title, company: v.company, layout: text }, true);
+				if (!info) return; // the name is taken: the dialog stays open
 				d.hide();
-				this.call("create", { doctype: this.doctype, title: v.title, company: v.company, layout: JSON.stringify(this.layout) }, true).then((info) => {
-					if (!info) return;
-					this.call("get_layouts", { doctype: this.doctype }).then((rows) => {
-						this.rows = rows;
-						this.use(info);
-					});
-				});
+				if (v.publish) info = (await this.call("publish", { name: info.name, layout: text }, true)) || info;
+				this.rows = (await this.call("get_layouts", { doctype: this.doctype })) || this.rows;
+				this.use(info);
+				frappe.show_alert({ message: __("Saved as {0}.", [this.esc(info.name)]), indicator: "green" }, 6);
 			},
 		});
 		d.show();
@@ -2009,21 +2244,6 @@ class GreenPrintStudio {
 				d.hide();
 				this.call("get_version", { name: this.name, index: e.currentTarget.dataset.n }).then((layout) => layout && this.replace(layout, __("Older version opened. The back arrow brings yours back.")));
 			});
-		d.show();
-	}
-
-	// a copy that needs nothing from this app
-	save_native() {
-		if (!this.name) return this.create();
-		const d = new frappe.ui.Dialog({
-			title: __("Save as ERPNext Print Format"),
-			fields: [{ fieldtype: "Data", fieldname: "title", label: __("Name"), reqd: 1, default: `${this.name} (ERPNext)`, description: __("A copy of the published design that works without Green Print Studio. When the app is removed, all designs are kept this way automatically.") }],
-			primary_action_label: __("Save"),
-			primary_action: (v) => {
-				d.hide();
-				this.call("save_native", { name: this.name, title: v.title }, true).then((name) => name && frappe.show_alert({ message: __("{0} is now in the Print screen.", [this.esc(name)]), indicator: "green" }, 7));
-			},
-		});
 		d.show();
 	}
 

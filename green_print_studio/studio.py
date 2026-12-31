@@ -13,6 +13,7 @@ from green_print_studio.engine import style
 from green_print_studio.engine.labels import LABELS, PROFILES
 from green_print_studio.engine.render import Renderer
 from green_print_studio.engine.sample_doc import make as make_sample
+from green_print_studio.engine.table import FAMILIES
 
 ROLE = "Print Studio Manager"
 DT = "Green Print Layout"
@@ -66,7 +67,8 @@ def boot():
 		"blocks": layouts.BLOCKS,
 		"flags": layouts.FLAGS,
 		"signers": {k: LABELS[k][0] for k in ("issued_by", "checked_by", "approved_by", "received_by")},
-		"font_css": style.font_css(),
+		"font_css": style.font_css(tuple(FAMILIES)),
+		"fonts": {key: name for key, (name, _stack) in FAMILIES.items()},
 	}
 
 
@@ -302,32 +304,6 @@ def native_html(doc):
 def native_module(doctype):
 	"""Module of the document itself: records of this app's own module go when the app goes."""
 	return frappe.db.get_value("DocType", doctype, "module")
-
-
-@frappe.whitelist(methods=["POST"])
-def save_native(name, title):
-	"""A copy of the published design as an ordinary ERPNext Print Format."""
-	_guard()
-	doc = frappe.get_doc(DT, name)
-	title = cstr(title).strip()
-	if not doc.published:
-		frappe.throw(_("Publish the layout first."))
-	if not title or frappe.db.exists("Print Format", title):
-		frappe.throw(_("A Print Format named {0} already exists. Please choose another name.").format(frappe.bold(title)))
-	pf = frappe.new_doc("Print Format")
-	pf.update(
-		{
-			"doc_type": doc.document_type,
-			"module": native_module(doc.document_type),
-			"custom_format": 1,
-			"print_format_type": "Jinja",
-			"standard": "No",
-			# a copy is only a print, not something the Studio opens again
-			"html": native.MARK.sub("", native_html(doc)).lstrip("\n"),
-		}
-	)
-	pf.insert(ignore_permissions=True, set_name=title)
-	return pf.name
 
 
 def ensure_print_format(doc):

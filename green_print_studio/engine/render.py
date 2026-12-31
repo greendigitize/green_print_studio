@@ -4,14 +4,15 @@ import base64
 import html as html_lib
 import mimetypes
 import os
+import re
 
 import frappe
-from frappe.utils import cint, cstr, flt
+from frappe.utils import cint, cstr, flt, strip_html
 
 from green_print_studio.engine import codes, qr, style, table
 from green_print_studio.engine.context import Data, format_value, lines, number
 from green_print_studio.engine.labels import LABELS, bilingual, label
-from green_print_studio.engine.layout import BLOCKS, is_free
+from green_print_studio.engine.layout import BLOCKS, fonts_used, is_free
 from green_print_studio.engine.tax import uniform_rate
 
 HEAD = {"co", "title", "logo"}
@@ -40,7 +41,7 @@ class Renderer:
 
 	# ---- body --------------------------------------------------------------------------------
 	def body(self):
-		return f'<div class="gps"><div class="fw">{self.free() if is_free(self.layout) else self.flow()}</div></div>'
+		return arabic(f'<div class="gps"><div class="fw">{self.free() if is_free(self.layout) else self.flow()}</div></div>')
 
 	def flow(self):
 		"""Blocks one after the other, two halves side by side."""
@@ -161,7 +162,7 @@ class Renderer:
 		return self.wrap(b, html, css, place)
 
 	def wrap(self, b, html, css="", place=""):
-		classes = " ".join(c for c in (css, f"sz-{b['sz']}" if b["sz"] else "", "bold" if b.get("bd") else "") if c)
+		classes = " ".join(c for c in (css, f"sz-{b['sz']}" if b["sz"] else "", "bold" if b.get("bd") else "", f"u{b['id']}" if b.get("st") else "") if c)
 		align = b["al"]
 		if "g" in b and b["t"] in PICTURES and b["g"]["w"] < 45:
 			# the frame is as wide as the picture: stay flush with the nearer side
@@ -172,34 +173,62 @@ class Renderer:
 		edit = f' data-i="{b["id"]}" data-f="{_free_class(b)}"' if self.edit else ""
 		return f'<div class="{classes}"{style_}{edit}>{html}</div>'
 
+	# ---- pieces ------------------------------------------------------------------------------
+	# Every text inside a block can get its own words and look: b["tx"][key]. `src` is what the Studio shows for editing.
+	def filled(self, text, row=None):
+		return codes.fill(text, self.data, row)
+
+	def fixed(self, html):
+		return html
+
+	def written(self, b, key):
+		return "x" in (b.get("tx") or {}).get(key, {})
+
+	def gone(self, b, *keys):
+		"""All of these were emptied by the user: the line is left out."""
+		return not self.edit and all((b.get("tx") or {}).get(k, {}).get("x") == "" for k in keys)
+
+	def piece(self, b, key, html, src=None, row=None):
+		own = (b.get("tx") or {}).get(key) or {}
+		text = self.filled(own["x"], row) if "x" in own else html
+		css = ";".join(f"{rule}!important" for rule in table.look_css(own))
+		if self.edit:
+			shown = own["x"] if "x" in own else plain(html) if src is None else src
+			base = plain(html) if src is None else src
+			text = text or "&nbsp;&nbsp;&nbsp;"
+			return f'<span class="{"pc" if css else ""}" data-p="{key}" data-e="{escape_code(shown)}" data-o="{escape_code(base)}" style="{css}">{text}</span>'
+		return f'<span class="pc" style="{css}">{text}</span>' if css and text else text
+
 	def caption(self, b, key, suffix=""):
-		return escape_html(b["lbl"]) if b.get("lbl") else self.L(key, suffix=suffix)
+		html = self.filled(b["lbl"]) if b.get("lbl") else self.L(key, suffix=suffix)
+		return self.piece(b, "lbl", html, b.get("lbl") or None)
 
 	# ---- blocks ------------------------------------------------------------------------------
 	def b_co(self, b):
 		c, show = self.data.company, b["show"]
+		P = lambda key, html, src=None: self.piece(b, key, html, src)  # noqa: E731
+		vat, cr = self.L(self.data.vat_label[1]), self.L("cr_no")
+		has = lambda key, value: show[key] and (value or self.written(b, key)) and not self.gone(b, key)  # noqa: E731
 		rows = []
 		if self.letter_head and not self.edit:
 			# the letter head already carries name and address; the tax numbers must stay on the invoice
-			for key, on, value in (("vat", "vat", c.vat), ("cr", "cr", c.cr)):
-				if show[on] and value:
-					rows.append(f'<span class="lb">{self.L(self.data.vat_label[1] if key == "vat" else "cr_no")}</span> {escape_html(value)}')
+			if has("vat", c.vat):
+				rows.append(f'<span class="lb">{P("vat_l", vat)}</span> {P("vat", escape_html(c.vat))}')
+			if has("cr", c.cr):
+				rows.append(f'<span class="lb">{P("cr_l", cr)}</span> {P("cr", escape_html(c.cr))}')
 			return "<br>".join(rows)
-		html = f'<div class="co">{escape_html(c.name)}</div>'
-		if show["arabic"] and self.lang == "ar" and c.arabic:
-			html += f'<div class="co2 ar" dir="rtl" style="text-align:{b["al"] or "left"}!important">{escape_html(c.arabic)}</div>'
-		if show["address"]:
-			rows += [escape_html(x) for x in c.address]
-		if show["phone"] and c.phone:
-			rows.append(escape_html(c.phone))
-		if show["email"] and c.email:
-			rows.append(escape_html(c.email))
-		if show["website"] and c.website:
-			rows.append(escape_html(c.website))
-		if show["vat"] and c.vat:
-			rows.append(f"{self.L(self.data.vat_label[1])} {escape_html(c.vat)}")
-		if show["cr"] and c.cr:
-			rows.append(f"{self.L('cr_no')} {escape_html(c.cr)}")
+		html = "" if self.gone(b, "name") else f'<div class="co">{P("name", escape_html(c.name), "{{ company_name }}")}</div>'
+		if show["arabic"] and self.lang == "ar" and (c.arabic or self.written(b, "arabic")) and not self.gone(b, "arabic"):
+			html += f'<div class="co2 ar" dir="rtl" style="text-align:{b["al"] or "left"}!important">{P("arabic", escape_html(c.arabic), "{{ company_name_ar }}")}</div>'
+		if has("address", c.address):
+			rows.append(P("address", "<br>".join(escape_html(x) for x in c.address), "{{ company_address }}"))
+		for key, field in (("phone", "phone_no"), ("email", "email"), ("website", "website")):
+			if has(key, c[key]):
+				rows.append(P(key, escape_html(c[key]), f"{{{{ company.{field} }}}}"))
+		if has("vat", c.vat):
+			rows.append(f'{P("vat_l", vat)} {P("vat", escape_html(c.vat), "{{ company_vat }}")}')
+		if has("cr", c.cr):
+			rows.append(f'{P("cr_l", cr)} {P("cr", escape_html(c.cr), "{{ company_cr }}")}')
 		return html + f'<div class="lb">{"<br>".join(rows)}</div>'
 
 	def b_logo(self, b):
@@ -216,42 +245,47 @@ class Renderer:
 			text = codes.fill(b["x"], self.data)
 		else:
 			text = bilingual(self.data.title, self.lang)
+		text = self.piece(b, "x", text, b.get("x") or ("{{ title }} {{ title_second }}" if self.lang else "{{ title }}"))
 		return f'{mark}<div class="ti"><span class="tt">{text}</span></div>'
 
 	def b_party(self, b):
+		P = lambda key, html, src=None: self.piece(b, key, html, src)  # noqa: E731
 		if self.data.kind == "journal":
 			text = self.data.remarks
-			return f'<span class="lb">{self.caption(b, "remarks")}</span><br>{_text(text)}' if text else ""
+			return f'<span class="lb">{self.caption(b, "remarks")}</span><br>{P("remark", _text(text), "{{ doc.user_remark }}")}' if text or self.written(b, "remark") else ""
 		p, show = self.data.party, b["show"]
 		if not p.name:
 			return ""
-		rows = [f"<b>{escape_html(p.name)}</b>"]
-		if show["contact"] and p.contact:
-			rows.append(escape_html(p.contact))
-		if show["address"]:
-			rows += [escape_html(x) for x in p.address]
-		if show["phone"] and p.phone:
-			rows.append(escape_html(p.phone))
-		if show["email"] and p.email:
-			rows.append(escape_html(p.email))
-		if show["vat"] and p.vat:
-			rows.append(f'<span class="lb">{self.L(self.data.vat_label[1])}</span> {escape_html(p.vat)}')
-		if show["shipping"] and p.shipping:
-			rows.append(f'<span class="lb">{self.L("deliver_to")}</span>')
-			rows += [escape_html(x) for x in p.shipping]
+		has = lambda key: show[key] and (p[key] or self.written(b, key)) and not self.gone(b, key)  # noqa: E731
+		rows = [] if self.gone(b, "name") else [f'<b>{P("name", escape_html(p.name), "{{ party_name }}")}</b>']
+		if has("contact"):
+			rows.append(P("contact", escape_html(p.contact), "{{ doc.contact_display }}"))
+		if has("address"):
+			rows.append(P("address", "<br>".join(escape_html(x) for x in p.address), "{{ party_address }}"))
+		if has("phone"):
+			rows.append(P("phone", escape_html(p.phone), "{{ party_phone }}"))
+		if has("email"):
+			rows.append(P("email", escape_html(p.email), "{{ doc.contact_email }}"))
+		if has("vat"):
+			rows.append(f'<span class="lb">{P("vat_l", self.L(self.data.vat_label[1]))}</span> {P("vat", escape_html(p.vat), "{{ party_vat }}")}')
+		if has("shipping"):
+			rows.append(f'<span class="lb">{P("ship_l", self.L("deliver_to"))}</span>')
+			rows.append(P("shipping", "<br>".join(escape_html(x) for x in p.shipping), "{{ doc.shipping_address_display }}"))
 		return f'<span class="lb">{self.caption(b, self.data.party_label)}</span><br>{"<br>".join(rows)}'
 
 	def b_meta(self, b):
 		data, doc = self.data, self.doc
 		fields = b["fields"] if b["own"] else [{"f": "name"}, {"f": data.profile["date"]}] + [{"f": f} for f in data.profile["meta"]]
 		rows = []
-		for col in fields:
-			f = col["f"]
+		for f, key, col in keyed(fields):
 			df = _df(doc, f)
-			value = codes.fill(col.get("x"), data) if f == "_text" else _text(format_value(df, doc.get(f), data))
-			if not value and not self.edit:
+			written = self.written(b, f"v_{key}")
+			if self.gone(b, f"v_{key}") and self.gone(b, f"l_{key}"):
 				continue
-			if not value and not b["own"]:
+			value = codes.fill(col.get("x"), data) if f == "_text" else _text(format_value(df, doc.get(f), data))
+			if not value and not self.edit and not written:
+				continue
+			if not value and not b["own"] and not written:
 				continue
 			if col.get("l"):
 				name = escape_html(col["l"])
@@ -263,7 +297,8 @@ class Renderer:
 				name = self.L(f)
 			else:
 				name = escape_html(frappe._(df.label) if df and df.label else f)
-			rows.append(f'<tr><td class="lb">{name}</td><td class="v">{value}</td></tr>')
+			value = self.piece(b, f"v_{key}", value, col.get("x") if f == "_text" else f"{{{{ doc.{f} }}}}")
+			rows.append(f'<tr><td class="lb">{self.piece(b, f"l_{key}", name)}</td><td class="v">{value}</td></tr>')
 		return f'<table class="kv"><tbody>{"".join(rows)}</tbody></table>' if rows else ""
 
 	def b_items(self, b):
@@ -288,6 +323,7 @@ class Renderer:
 			"_total": lambda: self.L("total_incl", True),
 		}
 		head, kinds = [], []
+		places = [key for _f, key, _col in keyed(cols)]
 		for n, col in enumerate(cols):
 			f = col["f"]
 			df = meta.get_field(f) if meta and not f.startswith("_") else None
@@ -303,12 +339,13 @@ class Renderer:
 				name = escape_html(frappe._(df.label) if df and df.label else "" if f == "_text" else f)
 			css = " ".join(x for x in ("r" if numeric else "", "first" if not n else "", "last" if n == len(cols) - 1 else "") if x)
 			width = f' style="width:{col["w"]:g}%!important"' if col.get("w") else ' style="width:26px!important"' if f == "_idx" else ""
-			head.append(f'<th class="{css}"{width}>{name}</th>')
+			head.append(f'<th class="{css}"{width}>{self.piece(b, f"h_{places[n]}", name)}</th>')
 		body = []
 		for i, row in enumerate(rows, start=1):
 			cells = []
-			for col, (f, df, numeric) in zip(cols, kinds):
-				cells.append(f'<td class="{"r n" if numeric else ""}">{self.cell(row, i, f, df, col, b)}</td>')
+			for key, col, (f, df, numeric) in zip(places, cols, kinds):
+				value = self.piece(b, f"c_{key}", self.cell(row, i, f, df, col, b), cell_code(f, col), row)
+				cells.append(f'<td class="{"r n" if numeric else ""}">{value}</td>')
 			body.append(f'<tr class="{"alt" if i % 2 == 0 else ""}">{"".join(cells)}</tr>')
 		return f'<table class="it"><thead><tr>{"".join(head)}</tr></thead><tbody>{"".join(body)}</tbody></table>'
 
@@ -366,13 +403,20 @@ class Renderer:
 		rows = self.data.totals(show_paid=b["show"]["paid"])
 		if not b["show"]["breakup"] and self.data.doctype not in ("Sales Invoice", "POS Invoice"):
 			rows = [r for r in rows if r[2]]
-		out = []
+		out, taxes = [], 0
 		for key, amount, css in rows:
+			src = None
 			if isinstance(key, tuple):
 				name = self.L(key[0], suffix=key[1]) if len(key) > 1 else escape_html(key[0])
+				key, code = f"tax{taxes}", f"{{{{ taxes[{taxes}].tax_amount }}}}"
+				taxes += 1
 			else:
 				name = self.L(key, suffix=f" {self.data.currency}" if key == "grand_total" else "")
-			out.append(f'<tr class="{css}"><td class="first">{name}</td><td class="r n last">{amount}</td></tr>')
+				src = plain(self.L(key, suffix=" {{ currency }}")) if key == "grand_total" else None
+				code = TOTAL_CODES[key]
+			if self.gone(b, f"l_{key}", f"v_{key}"):
+				continue
+			out.append(f'<tr class="{css}"><td class="first">{self.piece(b, f"l_{key}", name, src)}</td><td class="r n last">{self.piece(b, f"v_{key}", amount, code)}</td></tr>')
 		return f'<table class="to"><tbody>{"".join(out)}</tbody></table>'
 
 	def b_words(self, b):
@@ -381,20 +425,23 @@ class Renderer:
 		english, second = self.data.words()
 		parts = []
 		if b["show"]["english"] and english:
-			parts.append(escape_html(english))
+			parts.append(self.piece(b, "en", escape_html(english), "{{ amount_in_words }}"))
 		if b["show"]["second"] and second:
-			parts.append(f'<span class="ar" dir="rtl">{escape_html(second)}</span>')
+			parts.append(f'<span class="ar" dir="rtl">{self.piece(b, "ar", escape_html(second), "{{ amount_in_words_ar }}")}</span>')
 		return f'<span class="lb">{self.caption(b, "words")}</span><br>{"<br>".join(parts)}' if parts else ""
 
 	def b_bank(self, b):
 		bank = self.data.bank
 		if not bank:
 			return ""
-		rows = [f"<b>{escape_html(cstr(bank.get('bank')))}</b>", escape_html(cstr(bank.get("account_name")))]
-		if bank.get("bank_account_no"):
-			rows.append(f'<span class="lb">{self.L("account_no")}</span> {escape_html(bank.get("bank_account_no"))}')
-		if bank.get("iban"):
-			rows.append(f'<span class="lb">{self.L("iban")}</span> {escape_html(bank.get("iban"))}')
+		P = lambda key, html, src=None: self.piece(b, key, html, src)  # noqa: E731
+		rows = [f'<b>{P("bank", escape_html(cstr(bank.get("bank"))), "{{ bank_name }}")}</b>']
+		if bank.get("account_name") and not self.gone(b, "title"):
+			rows.append(P("title", escape_html(cstr(bank.get("account_name"))), "{{ bank_account_name }}"))
+		if bank.get("bank_account_no") and not self.gone(b, "no_l", "no"):
+			rows.append(f'<span class="lb">{P("no_l", self.L("account_no"))}</span> {P("no", escape_html(bank.get("bank_account_no")), "{{ bank_account_no }}")}')
+		if bank.get("iban") and not self.gone(b, "iban_l", "iban"):
+			rows.append(f'<span class="lb">{P("iban_l", self.L("iban"))}</span> {P("iban", escape_html(bank.get("iban")), "{{ iban }}")}')
 		return f'<span class="lb">{self.caption(b, "bank")}</span><br>{"<br>".join(r for r in rows if r)}'
 
 	def b_qr(self, b):
@@ -420,29 +467,29 @@ class Renderer:
 		if not value:
 			return ""
 		if b.get("lbl"):
-			name = escape_html(b["lbl"])
+			name = self.filled(b["lbl"])
 		elif f in LABELS:
 			name = self.L(f)
 		else:
 			name = escape_html(frappe._(df.label) if df and df.label else f)
-		return f'<span class="lb">{name}</span><br>{value}'
+		return f'<span class="lb">{self.piece(b, "lbl", name, b.get("lbl") or None)}</span><br>{self.piece(b, "v", value, f"{{{{ doc.{f} }}}}")}'
 
 	def b_text(self, b):
-		return codes.fill(b.get("x"), self.data)
+		return self.piece(b, "x", codes.fill(b.get("x"), self.data), b.get("x") or "") if b.get("x") or self.edit else ""
 
 	def b_terms(self, b):
 		if b.get("x"):
 			html = codes.fill(b["x"], self.data)
 		else:
 			html = _text("\n".join(lines(self.doc.get("terms"))))
-		return f'<span class="lb">{self.caption(b, "terms")}</span><br>{html}' if html else ""
+		return f'<span class="lb">{self.caption(b, "terms")}</span><br>{self.piece(b, "x", html, b.get("x") or "{{ doc.terms }}")}' if html else ""
 
 	def b_sign(self, b):
 		cells = []
 		for n, name in enumerate(b["names"]):
-			who = escape_html(self.data.user) if not n and b["show"]["user"] and name == "issued_by" else ""
+			who = self.piece(b, "who", escape_html(self.data.user), "{{ issued_by }}") if not n and b["show"]["user"] and name == "issued_by" else ""
 			text = self.L(name) if name in LABELS else escape_html(name)
-			cells.append(f'<td><div class="who">{who or "&nbsp;"}</div><div class="ln">{text}</div></td>')
+			cells.append(f'<td><div class="who">{who or "&nbsp;"}</div><div class="ln">{self.piece(b, f"s{n}", text)}</div></td>')
 		return f'<table class="sg"><tbody><tr>{"".join(cells)}</tr></tbody></table>'
 
 	def b_bar(self, b):
@@ -516,7 +563,7 @@ def page(layout, doc, letter_head="", footer="", no_letterhead=False, print_sett
 	body = renderer.body()
 	placed = max((b["g"]["y"] + b["g"]["h"] for b in layout["blocks"]), default=0) * 0.2646 if is_free(layout) else 0
 	height = 45 + placed + body.count("<br>") * 4 + body.count("<tr") * 5 + body.count('class="gr ') * 3 + body.count("<img") * 28
-	out = [f"{style.font_link()}<style>{style.css(layout)}\n{style.page_css(layout, bool(repeat and letter_head), height)}</style>"]
+	out = [f"{style.font_link(fonts_used(layout))}<style>{style.css(layout)}\n{style.page_css(layout, bool(repeat and letter_head), height)}</style>"]
 	if letter_head:
 		head = f'<div class="letter-head">{letter_head}</div>'
 		out.append(f'<div id="header-html" class="hidden-pdf">{head}</div>' if repeat else head)
@@ -535,6 +582,46 @@ def page(layout, doc, letter_head="", footer="", no_letterhead=False, print_sett
 def escape_html(value):
 	"""ERPNext stores some names already escaped (A &amp; B), so undo that once before escaping."""
 	return html_lib.escape(html_lib.unescape(cstr(value)))
+
+
+ARABIC = re.compile(r"[\u0600-\u08ff\ufb50-\ufdff\ufe70-\ufefc]+(?:[ \u200c-\u200f]+[\u0600-\u08ff\ufb50-\ufdff\ufe70-\ufefc]+)*")
+
+
+def arabic(html):
+	"""Gives Arabic words their own font. The PDF tool only uses the first font of a list, so the list alone is not enough."""
+	parts = re.split(r"(<[^>]*>)", html)
+	return "".join(p if p.startswith("<") else ARABIC.sub(r'<span class="az">\g<0></span>', p) for p in parts)
+
+
+def escape_code(value):
+	return html_lib.escape(cstr(value), quote=True).replace("\n", "&#10;")
+
+
+def plain(html):
+	"""Visible text of a label, for editing."""
+	return strip_html(html.replace("<br>", "\n").replace("&lrm;", "")).replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&#x27;", "'").replace("&quot;", '"')
+
+
+def keyed(cols):
+	"""(field, key, column): the key stays with the column when columns are moved."""
+	seen, out = {}, []
+	for col in cols:
+		f = col["f"]
+		seen[f] = seen.get(f, 0) + 1
+		out.append((f, f if seen[f] == 1 else f"{f}__{seen[f]}", col))
+	return out
+
+
+def cell_code(f, col):
+	if f == "_text":
+		return col.get("x") or ""
+	return f"{{{{ item.{ {'_idx': 'line_no', '_item': 'item_name', '_vat': 'vat_amount', '_vat_rate': 'vat_percent', '_total': 'total_with_vat'}.get(f, f)} }}}}"
+
+
+TOTAL_CODES = {
+	"total": "{{ doc.total }}", "discount": "{{ doc.discount_amount }}", "net_total": "{{ net_total }}", "rounding": "{{ doc.rounding_adjustment }}",
+	"grand_total": "{{ grand_total }}", "paid": "{{ paid }}", "balance": "{{ balance }}", "total_qty": "{{ total_qty }}",
+}  # fmt: skip
 
 
 def _text(value):

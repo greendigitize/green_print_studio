@@ -91,3 +91,20 @@ class TestEngine(unittest.TestCase):
 		body = html.split("</style>")[0]
 		self.assertNotIn("{{ frappe.db.sql(1) }}<", body)
 		self.assertIn('{{ "{{ frappe.session }}" }}', body)
+
+	def test_own_words_and_look(self):
+		tx = {"name": {"x": "Own {{ doc.name }}", "ff": "times", "sz": 20, "fg": "#aa0000", "bd": 2}, "vat": {"x": ""}, "vat_l": {"x": ""}, "bad key": {"x": "1"}, "cr": {"ff": "nofont"}}
+		raw = {"blocks": [{"t": "co", "tx": tx, "st": {"ff": "calibri", "bg": "#eeeeee"}}, {"t": "table", "bc": "transparent"}]}
+		out = layout.clean(raw, "Quotation")
+		self.assertEqual(set(out["blocks"][0]["tx"]), {"name", "vat", "vat_l"})
+		self.assertEqual(layout.fonts_used(out), ("calibri", "times"))
+		for html in (page(out, make("Quotation")), native.template("Quotation", out)):
+			self.assertIn("font-size:20px", html)
+			self.assertIn("transparent", html)
+		self.assertIn("Own SAMPLE-0001", page(out, make("Quotation")))
+		self.assertNotIn("300000000000003", page(out, make("Quotation")))
+
+	def test_arabic_words_get_their_own_font(self):
+		from green_print_studio.engine.render import arabic
+
+		self.assertEqual(arabic('<b title="شركة">A شركة مصنع 12</b>'), '<b title="شركة">A <span class="az">شركة مصنع</span> 12</b>')

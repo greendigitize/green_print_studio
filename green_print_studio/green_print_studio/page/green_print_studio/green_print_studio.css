@@ -20,25 +20,34 @@
 .gpst-samples span { color: #fff; font-size: 13px; margin-right: 4px; }
 .gpst-samples button { flex: none; border: 1px solid rgba(255,255,255,.45); background: none; color: #fff; border-radius: 16px; padding: 4px 14px; font-size: 13px; }
 .gpst-samples button.on { background: #92D050; color: #12301f; border-color: #92D050; font-weight: 600; }
-.gpst-work { display: grid; grid-template-columns: 164px minmax(0, 1fr) 236px; border: 1px solid var(--border-color); border-top: 0; border-radius: 0 0 10px 10px; overflow: clip; }
-.gpst-pane { background: var(--card-bg, var(--fg-color)); padding: 12px; min-width: 0; }
+.gpst-work { display: grid; grid-template-columns: 164px minmax(0, 1fr) 236px; border: 1px solid var(--border-color); border-top: 0; border-radius: 0 0 10px 10px; overflow: clip; background: var(--card-bg, var(--fg-color)); }
+.gpst-pane { background: var(--card-bg, var(--fg-color)); padding: 12px; min-width: 0; position: sticky; top: var(--gpst-top, 0px); align-self: start; max-height: var(--gpst-high, 80vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .gpst-pane h5 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
 .gpst-pal { display: grid; gap: 5px; align-content: start; }
 .gpst-pal button { text-align: left; border: 1px solid var(--border-color); background: var(--control-bg); color: var(--text-color); border-radius: 7px; padding: 6px 7px; font-size: 12.5px; white-space: nowrap; cursor: grab; user-select: none; }
 .gpst-pal button::before { content: "⠿"; opacity: .5; margin-right: 6px; }
 .gpst-pal p, .gpst-ins p { font-size: 12px; color: var(--text-muted); margin: 6px 0 0; }
-.gpst-desk { background: var(--gray-300, #d5dbd9); padding: 28px 18px 18px; overflow: clip; min-height: 500px; min-width: 0; position: relative; }
+.gpst-desk { background: var(--gray-300, #d5dbd9); padding: 10px 18px 18px; overflow: clip; min-height: 500px; min-width: 0; position: relative; }
 [data-theme="dark"] .gpst-desk { background: #3a4340; }
 .gpst-fit { position: relative; margin: 0 auto; }
 .gpst-paper { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: #fff; box-shadow: 0 2px 12px rgba(0,0,0,.22); }
 .gpst-paper.busy { opacity: .72; }
 .gpst-trial { position: absolute; left: -9999px; top: 0; visibility: hidden; }
-.gpst-tool { position: sticky; bottom: 14px; z-index: 5; display: flex; width: max-content; margin: 14px auto 0; gap: 4px; align-items: center; padding: 5px; background: var(--card-bg, #fff); border: 1px solid var(--border-color); border-radius: 12px; box-shadow: 0 4px 18px rgba(0,0,0,.28); }
+.gpst-tool { position: sticky; top: calc(var(--gpst-top, 0px) + 8px); z-index: 5; display: flex; flex-wrap: wrap; justify-content: center; width: max-content; max-width: 100%; margin: 0 auto 26px; gap: 4px; align-items: center; padding: 5px; background: var(--card-bg, #fff); border: 1px solid var(--border-color); border-radius: 12px; box-shadow: 0 4px 18px rgba(0,0,0,.28); }
 .gpst-tool button { border: 0; background: none; color: var(--text-color); border-radius: 8px; min-width: 38px; height: 34px; padding: 0 12px; font-size: 13.5px; font-weight: 600; }
 .gpst-tool button:hover { background: var(--control-bg); }
 .gpst-tool button:disabled { opacity: .3; cursor: default; }
 .gpst-tool button.on { background: #92D050; color: #12301f; }
 .gpst-tool svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+.gpst-tool .gpst-pub { display: none; }
+.gpst-tool .gpst-pub, .gpst-tool .gpst-pub:hover { background: #12301f; color: #fff; }
+.gpst.full .gpst-tool .gpst-pub { display: block; }
+.gpst.full { position: fixed; inset: 0; z-index: 1025; overflow-y: auto; background: var(--bg-color, #fff); margin: 0; padding: 0 12px; }
+.gpst.full .gpst-work { grid-template-columns: 176px minmax(0, 1fr) 268px; }
+body.gpst-full { overflow: hidden; }
+.gpst-look { display: grid; gap: 7px; }
+.gpst-look select { width: 100%; height: 30px; min-height: 30px; padding: 2px 6px; }
+.gpst-two > input[type="color"] { height: 30px; }
 .gpst-tool i { width: 1px; height: 22px; background: var(--border-color); margin: 0 3px; }
 .gpst-two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: end; }
 .gpst-pair { display: flex; gap: 4px; }
@@ -97,6 +106,7 @@
 @media (max-width: 991px) {
 	.gpst-work { grid-template-columns: minmax(0, 1fr); }
 	.gpst-desk { order: -1; padding: 12px; min-height: 0; }
+	.gpst-pane { position: static; max-height: none; }
 	.gpst-pal { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 	.gpst-pal h5, .gpst-pal p { grid-column: 1 / -1; }
 	.gpst-tabs { margin-left: 0; }

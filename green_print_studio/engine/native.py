@@ -16,12 +16,22 @@ from frappe.utils import cstr
 
 from green_print_studio.engine import codes, qr, style, table, words_ar
 from green_print_studio.engine.context import UNITS_AR
-from green_print_studio.engine.labels import LABELS, PROFILES, TITLES, bilingual, label
-from green_print_studio.engine.layout import is_free
-from green_print_studio.engine.render import Renderer, escape_html, inline_image
+from green_print_studio.engine.labels import LABELS, LANGS, PROFILES, TITLES
+from green_print_studio.engine.labels import bilingual as _bilingual
+from green_print_studio.engine.labels import label as _label
+from green_print_studio.engine.layout import fonts_used, is_free
+from green_print_studio.engine.render import Renderer, arabic, escape_html, inline_image, keyed
 
 MARK = re.compile(r"^\{#GREEN-PRINT-STUDIO ([A-Za-z0-9+/=]+) ([0-9a-f]{40})#\}")
 TEXT_KINDS = ("Text Editor", "HTML Editor", "Small Text", "Text", "Long Text")
+
+
+def label(*args):
+	return arabic(_label(*args))
+
+
+def bilingual(*args):
+	return arabic(_bilingual(*args))
 
 
 def q(value):
@@ -31,6 +41,7 @@ def q(value):
 
 def lit(html):
 	"""Fixed HTML. Whatever looks like Jinja in it was typed by a user and must stay text."""
+	html = arabic(html)
 	return f"{{{{ {q(html)} }}}}" if re.search(r"\{[{%#]|[}%#]\}", html) else html
 
 
@@ -72,6 +83,13 @@ class Native(Renderer):
 		self.pre = []
 
 	# ---- frame -------------------------------------------------------------------------------
+	def body(self):
+		# values are taken care of by the esc macro, fixed words by lit()
+		return f'<div class="gps"><div class="fw">{self.free() if is_free(self.layout) else self.flow()}</div></div>'
+
+	def L(self, key, br=False, suffix=""):
+		return label(key, self.lang, br, suffix)
+
 	def key(self, b):
 		return f"{self.prefix}{b['id']}"
 
@@ -81,11 +99,11 @@ class Native(Renderer):
 	def block(self, b, css="", place=""):
 		key = self.key(b)
 		html = getattr(self, "b_" + b["t"])(b)
-		self.pre.append(f"{{%- set {key} -%}}{html}{{%- endset -%}}{{%- set {key} = {key}|trim -%}}\n")
+		self.pre.append(f"{{%- set {key} -%}}{html}{{%- endset -%}}{{%- set {key} = {key}|trim -%}}{{%- if {key}[-4:] == '<br>' -%}}{{%- set {key} = {key}[:-4] -%}}{{%- endif -%}}\n")
 		return self.when([b], self.wrap(b, f"{{{{ {key} }}}}", css, place))
 
-	def caption(self, b, key, suffix=""):
-		return lit(escape_html(b["lbl"])) if b.get("lbl") else self.L(key, suffix=suffix)
+	def filled(self, text, row=None):
+		return self.fill(text, "row" if row else None)
 
 	def tax_name(self, position):
 		"""VAT / Tax / Sales Tax by the country of the company, chosen while printing."""
@@ -166,21 +184,24 @@ class Native(Renderer):
 
 	def b_co(self, b):
 		show, rows = b["show"], []
-		vat = "{{ " + self.by_country(1) + " }}"
-		if show["address"]:
-			rows.append(self.shown("C.address", "{{ C.address }}<br>"))
+		P = lambda key, html: self.piece(b, key, html)  # noqa: E731
+		vat, cr = P("vat_l", "{{ " + self.by_country(1) + " }}"), P("cr_l", self.L("cr_no"))
+		test = lambda key: "true" if self.written(b, key) else f"C.{key}"  # noqa: E731
+		on = lambda key: show[key] and not self.gone(b, key)  # noqa: E731
+		if on("address"):
+			rows.append(self.shown(test("address"), P("address", "{{ C.address }}") + "<br>"))
 		for key in ("phone", "email", "website"):
-			if show[key]:
-				rows.append(self.shown(f"C.{key}", f"{{{{ esc(C.{key}) }}}}<br>"))
-		if show["vat"]:
-			rows.append(self.shown("C.vat", f"{vat} {{{{ esc(C.vat) }}}}<br>"))
-		if show["cr"]:
-			rows.append(self.shown("C.cr", f"{self.L('cr_no')} {{{{ esc(C.cr) }}}}"))
-		name = '<div class="co">{{ esc(C.name) }}</div>'
-		if show["arabic"] and self.lang == "ar":
-			name += self.shown("C.arabic", f'<div class="co2 ar" dir="rtl" style="text-align:{b["al"] or "left"}!important">{{{{ esc(C.arabic) }}}}</div>')
-		short = (self.shown("C.vat", f'<span class="lb">{vat}</span> {{{{ esc(C.vat) }}}}<br>') if show["vat"] else "") + (
-			self.shown("C.cr", f'<span class="lb">{self.L("cr_no")}</span> {{{{ esc(C.cr) }}}}') if show["cr"] else ""
+			if on(key):
+				rows.append(self.shown(test(key), P(key, f"{{{{ esc(C.{key}) }}}}") + "<br>"))
+		if on("vat"):
+			rows.append(self.shown(test("vat"), f"{vat} {P('vat', '{{ esc(C.vat) }}')}<br>"))
+		if on("cr"):
+			rows.append(self.shown(test("cr"), f"{cr} {P('cr', '{{ esc(C.cr) }}')}"))
+		name = "" if self.gone(b, "name") else f'<div class="co">{P("name", "{{ esc(C.name) }}")}</div>'
+		if show["arabic"] and self.lang == "ar" and not self.gone(b, "arabic"):
+			name += self.shown(test("arabic"), f'<div class="co2 ar" dir="rtl" style="text-align:{b["al"] or "left"}!important">{P("arabic", "{{ esc(C.arabic) }}")}</div>')
+		short = (self.shown(test("vat"), f'<span class="lb">{vat}</span> {P("vat", "{{ esc(C.vat) }}")}<br>') if on("vat") else "") + (
+			self.shown(test("cr"), f'<span class="lb">{cr}</span> {P("cr", "{{ esc(C.cr) }}")}') if on("cr") else ""
 		)
 		return f'{{% if HEAD %}}{short}{{% else %}}{name}<div class="lb">{"".join(rows)}</div>{{% endif %}}'
 
@@ -194,23 +215,25 @@ class Native(Renderer):
 		mark = "".join(
 			f'{{% if doc.docstatus == {n} %}}<div><span class="mark">{self.L(k)}</span></div>{{% endif %}}' for n, k in ((2, "cancelled"), (0, "draft"))
 		)
-		return f'{mark}<div class="ti"><span class="tt">{self.fill(b["x"]) if b.get("x") else "{{ TITLE[1] }}"}</span></div>'
+		return f'{mark}<div class="ti"><span class="tt">{self.piece(b, "x", self.fill(b["x"]) if b.get("x") else "{{ TITLE[1] }}")}</span></div>'
 
 	def b_party(self, b):
+		P = lambda key, html: self.piece(b, key, html)  # noqa: E731
+		test = lambda key: "true" if self.written(b, key) else f"B.{key}"  # noqa: E731
 		if self.kind == "journal":
-			return self.shown("REMARK", f'<span class="lb">{self.caption(b, "remarks")}</span><br>{{{{ txt(REMARK) }}}}')
+			return self.shown("true" if self.written(b, "remark") else "REMARK", f'<span class="lb">{self.caption(b, "remarks")}</span><br>{P("remark", "{{ txt(REMARK) }}")}')
 		show = b["show"]
-		rows = ["<b>{{ esc(B.name) }}</b>"]
+		rows = [] if self.gone(b, "name") else [f'<b>{P("name", "{{ esc(B.name) }}")}</b><br>']
 		for key in ("contact", "address", "phone", "email"):
-			if show[key]:
-				rows.append(self.shown(f"B.{key}", f"<br>{{{{ {'B.address' if key == 'address' else f'esc(B.{key})'} }}}}"))
-		if show["vat"]:
-			rows.append(self.shown("B.vat", f'<br><span class="lb">{{{{ {self.by_country(1)} }}}}</span> {{{{ esc(B.vat) }}}}'))
-		if show["shipping"]:
-			rows.append(self.shown("B.shipping", f'<br><span class="lb">{self.L("deliver_to")}</span><br>{{{{ B.shipping }}}}'))
+			if show[key] and not self.gone(b, key):
+				rows.append(self.shown(test(key), P(key, f"{{{{ {'B.address' if key == 'address' else f'esc(B.{key})'} }}}}") + "<br>"))
+		if show["vat"] and not self.gone(b, "vat"):
+			rows.append(self.shown(test("vat"), f'<span class="lb">{P("vat_l", "{{ " + self.by_country(1) + " }}")}</span> {P("vat", "{{ esc(B.vat) }}")}<br>'))
+		if show["shipping"] and not self.gone(b, "shipping"):
+			rows.append(self.shown(test("shipping"), f'<span class="lb">{P("ship_l", self.L("deliver_to"))}</span><br>{P("shipping", "{{ B.shipping }}")}'))
 		if self.doctype == "Payment Entry" and not b.get("lbl"):
-			names = {"Receive": "received_from", "Pay": "paid_to"}
-			head = "{% if doc.payment_type == 'Receive' %}" + self.L(names["Receive"]) + "{% elif doc.payment_type == 'Pay' %}" + self.L(names["Pay"]) + "{% else %}" + self.L("party") + "{% endif %}"
+			head = "{% if doc.payment_type == 'Receive' %}" + self.L("received_from") + "{% elif doc.payment_type == 'Pay' %}" + self.L("paid_to") + "{% else %}" + self.L("party") + "{% endif %}"
+			head = P("lbl", head)
 		else:
 			head = self.caption(b, self.profile["party"])
 		return self.shown("B.name", f'<span class="lb">{head}</span><br>{"".join(rows)}')
@@ -219,16 +242,17 @@ class Native(Renderer):
 		date = self.profile["date"]
 		fields = b["fields"] if b["own"] else [{"f": "name"}, {"f": date}] + [{"f": f} for f in self.profile["meta"]]
 		rows = []
-		for col in fields:
-			f = col["f"]
+		for f, key, col in keyed(fields):
+			if self.gone(b, f"v_{key}") and self.gone(b, f"l_{key}"):
+				continue
 			df = self.meta.get_field(f)
 			value = self.fill(col.get("x")) if f == "_text" else f"{{{{ {self.source(f)} }}}}"
 			if col.get("l"):
 				name = lit(escape_html(col["l"]))
 			else:
 				name = self.L("number") if f == "name" else self.L("date") if f == date else self.L(f) if f in LABELS else lit(escape_html(frappe._(df.label) if df and df.label else f))
-			row = f'<tr><td class="lb">{name}</td><td class="v">{value}</td></tr>'
-			rows.append(row if f == "_text" else self.shown(f"doc.get({q(f)})", row))
+			row = f'<tr><td class="lb">{self.piece(b, f"l_{key}", name)}</td><td class="v">{self.piece(b, f"v_{key}", value)}</td></tr>'
+			rows.append(row if f == "_text" or self.written(b, f"v_{key}") else self.shown(f"doc.get({q(f)})", row))
 		return f'<table class="kv"><tbody>{"".join(rows)}</tbody></table>' if rows else ""
 
 	def b_items(self, b):
@@ -247,8 +271,7 @@ class Native(Renderer):
 		cols = b["cols"]
 		meta = frappe.get_meta(self.meta.get_field("items").options) if self.kind in ("items", "qty") else frappe.get_meta("Journal Entry Account") if self.kind == "journal" else None
 		head, cells = [], []
-		for n, col in enumerate(cols):
-			f = col["f"]
+		for n, (f, key, col) in enumerate(keyed(cols)):
 			df = meta.get_field(f) if meta and not f.startswith("_") else None
 			numeric = f in ("_vat", "_vat_rate", "_total", "debit", "credit") or (df and df.fieldtype in ("Currency", "Float", "Int", "Percent"))
 			if col.get("l"):
@@ -265,8 +288,8 @@ class Native(Renderer):
 				name = lit(escape_html(frappe._(df.label) if df and df.label else "" if f == "_text" else f))
 			css = " ".join(x for x in ("r" if numeric else "", "first" if not n else "", "last" if n == len(cols) - 1 else "") if x)
 			width = f' style="width:{col["w"]:g}%!important"' if col.get("w") else ' style="width:26px!important"' if f == "_idx" else ""
-			head.append(f'<th class="{css}"{width}>{name}</th>')
-			cells.append(f'<td class="{"r n" if numeric else ""}">{self.native_cell(f, df, col, b)}</td>')
+			head.append(f'<th class="{css}"{width}>{self.piece(b, f"h_{key}", name)}</th>')
+			cells.append(f'<td class="{"r n" if numeric else ""}">{self.piece(b, f"c_{key}", self.native_cell(f, df, col, b), row="row")}</td>')
 		body = self.loop(f"<tr class=\"{{{{ 'alt' if loop.index is even }}}}\">{''.join(cells)}</tr>")
 		return f'<table class="it"><thead><tr>{"".join(head)}</tr></thead><tbody>{body}</tbody></table>'
 
@@ -306,9 +329,20 @@ class Native(Renderer):
 		short = not b["show"]["breakup"] and self.doctype not in ("Sales Invoice", "POS Invoice")
 		test = " if t[2]" if short else ""
 		paid = "" if b["show"]["paid"] else (" and " if test else " if ") + "t[3] == 0"
+		keys = {k[2:] for k in b.get("tx") or {} if k[:2] in ("l_", "v_")}
+		gone = sorted(k for k in keys if self.gone(b, f"l_{k}", f"v_{k}"))
+		if gone:
+			paid += (" and " if test or paid else " if ") + f"t[4] not in {json.dumps(gone)}"
+
+		def cell(side, n):
+			own = [k for k in sorted(keys) if f"{side}_{k}" in b["tx"]]
+			html = f"{{{{ t[{n}] }}}}"
+			tests = "".join(f"{{% {'elif' if i else 'if'} t[4] == {q(k)} %}}{self.piece(b, f'{side}_{k}', html)}" for i, k in enumerate(own))
+			return f"{tests}{{% else %}}{html}{{% endif %}}" if tests else html
+
 		return (
-			f"<table class=\"to\"><tbody>{{% for t in TOTALS{test}{paid} %}}<tr class=\"{{{{ t[2] }}}}\"><td class=\"first\">{{{{ t[0] }}}}</td>"
-			'<td class="r n last">{{ t[1] }}</td></tr>{% endfor %}</tbody></table>'
+			f"<table class=\"to\"><tbody>{{% for t in TOTALS{test}{paid} %}}<tr class=\"{{{{ t[2] }}}}\"><td class=\"first\">{cell('l', 0)}</td>"
+			f'<td class="r n last">{cell("v", 1)}</td></tr>{{% endfor %}}</tbody></table>'
 		)
 
 	def b_words(self, b):
@@ -316,18 +350,21 @@ class Native(Renderer):
 			return ""
 		parts = []
 		if b["show"]["english"]:
-			parts.append(self.shown("WORDS", "<br>{{ esc(WORDS) }}"))
+			parts.append(self.shown("WORDS", "<br>" + self.piece(b, "en", "{{ esc(WORDS) }}")))
 		if b["show"]["second"] and self.lang == "ar":
-			parts.append(self.shown("GRAND", '<br><span class="ar" dir="rtl">{{ arw(GRAND, CUR) }}</span>'))
+			parts.append(self.shown("GRAND", f'<br><span class="ar" dir="rtl">{self.piece(b, "ar", "{{ arw(GRAND, CUR) }}")}</span>'))
 		return self.shown("GRAND or WORDS", f'<span class="lb">{self.caption(b, "words")}</span>{"".join(parts)}') if parts else ""
 
 	def b_bank(self, b):
-		return (
-			"{% if BANK %}" + f'<span class="lb">{self.caption(b, "bank")}</span><br><b>{{{{ esc(BANK.bank) }}}}</b>'
-			"{% if BANK.account_name %}<br>{{ esc(BANK.account_name) }}{% endif %}"
-			f'{{% if BANK.bank_account_no %}}<br><span class="lb">{self.L("account_no")}</span> {{{{ esc(BANK.bank_account_no) }}}}{{% endif %}}'
-			f'{{% if BANK.iban %}}<br><span class="lb">{self.L("iban")}</span> {{{{ esc(BANK.iban) }}}}{{% endif %}}{{% endif %}}'
-		)
+		P = lambda key, html: self.piece(b, key, html)  # noqa: E731
+		html = f'<span class="lb">{self.caption(b, "bank")}</span><br><b>{P("bank", "{{ esc(BANK.bank) }}")}</b>'
+		if not self.gone(b, "title"):
+			html += self.shown("BANK.account_name", "<br>" + P("title", "{{ esc(BANK.account_name) }}"))
+		if not self.gone(b, "no_l", "no"):
+			html += self.shown("BANK.bank_account_no", f'<br><span class="lb">{P("no_l", self.L("account_no"))}</span> {P("no", "{{ esc(BANK.bank_account_no) }}")}')
+		if not self.gone(b, "iban_l", "iban"):
+			html += self.shown("BANK.iban", f'<br><span class="lb">{P("iban_l", self.L("iban"))}</span> {P("iban", "{{ esc(BANK.iban) }}")}')
+		return self.shown("BANK", html)
 
 	def b_qr(self, b):
 		size = b.get("px") or {"s": 80, "": 104, "l": 140}[b["sz"]]
@@ -339,21 +376,21 @@ class Native(Renderer):
 		if not f:
 			return ""
 		df = self.meta.get_field(f)
-		name = lit(escape_html(b["lbl"])) if b.get("lbl") else self.L(f) if f in LABELS else lit(escape_html(frappe._(df.label) if df and df.label else f))
-		return self.shown(f"doc.get({q(f)})", f'<span class="lb">{name}</span><br>{{{{ {self.source(f)} }}}}')
+		name = self.fill(b["lbl"]) if b.get("lbl") else self.L(f) if f in LABELS else lit(escape_html(frappe._(df.label) if df and df.label else f))
+		return self.shown(f"doc.get({q(f)})", f'<span class="lb">{self.piece(b, "lbl", name)}</span><br>{self.piece(b, "v", f"{{{{ {self.source(f)} }}}}")}')
 
 	def b_text(self, b):
-		return self.fill(b.get("x"))
+		return self.piece(b, "x", self.fill(b["x"])) if b.get("x") else ""
 
 	def b_terms(self, b):
 		head = f'<span class="lb">{self.caption(b, "terms")}</span><br>'
-		return head + self.fill(b["x"]) if b.get("x") else self.shown("lns(doc.get('terms'))", head + "{{ lns(doc.get('terms')) }}")
+		return head + self.piece(b, "x", self.fill(b["x"])) if b.get("x") else self.shown("lns(doc.get('terms'))", head + self.piece(b, "x", "{{ lns(doc.get('terms')) }}"))
 
 	def b_sign(self, b):
 		cells = []
 		for n, name in enumerate(b["names"]):
-			who = "{{ esc(USER) }}" if not n and b["show"]["user"] and name == "issued_by" else "&nbsp;"
-			cells.append(f'<td><div class="who">{who}</div><div class="ln">{self.L(name) if name in LABELS else lit(escape_html(name))}</div></td>')
+			who = (self.piece(b, "who", "{{ esc(USER) }}") or "&nbsp;") if not n and b["show"]["user"] and name == "issued_by" else "&nbsp;"
+			cells.append(f'<td><div class="who">{who}</div><div class="ln">{self.piece(b, f"s{n}", self.L(name) if name in LABELS else lit(escape_html(name)))}</div></td>')
 		return f'<table class="sg"><tbody><tr>{"".join(cells)}</tr></tbody></table>'
 
 	def b_bar(self, b):
@@ -377,7 +414,7 @@ class Native(Renderer):
 	# ---- everything the blocks use -------------------------------------------------------------
 	def data_part(self):
 		lang, doctype, kind, side = self.lang, self.doctype, self.kind, self.profile["side"]
-		title = lambda key: f"[{q(TITLES[key][0])}, {q(bilingual(TITLES[key], lang))}]"  # noqa: E731
+		title = lambda key: f"[{q(TITLES[key][0])}, {q(bilingual(TITLES[key], lang))}, {q(TITLES[key][LANGS[lang]] if LANGS.get(lang) else '')}]"  # noqa: E731
 		if doctype in ("Sales Invoice", "POS Invoice"):
 			titles = f"{title('credit_note')} if doc.is_return else {title('debit_note')} if doc.get('is_debit_note') else {title('invoice')} if not doc.taxes else {title('simplified')} if CO.get('country') == 'Saudi Arabia' and not B.vat else {title(doctype)}"
 		elif doctype == "Payment Entry":
@@ -477,10 +514,10 @@ class Native(Renderer):
 		if self.kind == "qty":
 			return [
 				"{%- set qn = namespace(v=0) -%}{%- for r in ROWS -%}{%- set qn.v = qn.v + (r.qty or 0) -%}{%- endfor -%}{%- set NET = 0 -%}{%- set TAX = 0 -%}{%- set QTY = num(doc.get('total_qty') or qn.v) -%}",
-				f"{{%- set TOTALS = [[{L('total_qty')}, QTY, 'g', 0]] -%}}",
+				f"{{%- set TOTALS = [[{L('total_qty')}, QTY, 'g', 0, 'total_qty']] -%}}",
 			]
 		if self.kind in ("payment", "journal"):
-			return [f"{{%- set NET = 0 -%}}{{%- set TAX = 0 -%}}{{%- set QTY = '' -%}}{{%- set TOTALS = [[{grand}, mny(GRAND), 'g', 0]] -%}}"]
+			return [f"{{%- set NET = 0 -%}}{{%- set TAX = 0 -%}}{{%- set QTY = '' -%}}{{%- set TOTALS = [[{grand}, mny(GRAND), 'g', 0, 'grand_total']] -%}}"]
 		paid = "doc.advance_paid is defined and doc.advance_paid is not none" if self.doctype == "Sales Order" else "doc.get('outstanding_amount') is not none"
 		balance = "GRAND - (doc.advance_paid or 0)" if self.doctype == "Sales Order" else "(doc.get('outstanding_amount') or 0)"
 		words = "any" if self.lang else ""
@@ -491,13 +528,13 @@ class Native(Renderer):
 			"{%- set NET = doc.net_total -%}{%- set tn = namespace(sum=0, some=false, inc=false) -%}{%- set QTY = fv(doc.get('total_qty'), 'Float') -%}{%- set lines = [] -%}",
 			"{%- for t in doc.taxes or [] -%}{%- if t.get('category') != 'Valuation' -%}{%- set a = t.get('tax_amount_after_discount_amount') -%}{%- set a = (a if a is not none else t.tax_amount or 0)|float * (-1 if t.get('add_deduct_tax') == 'Deduct' else 1) -%}{%- set tn.sum = tn.sum + a -%}",
 			"{%- if a -%}{%- set tn.some = true -%}{%- if t.get('included_in_print_rate') -%}{%- set tn.inc = true -%}{%- endif -%}{%- set tt = (t.description or t.account_head or '')|striptags|trim -%}",
-			f"{{%- set _x = lines.append([esc(tt) if t.charge_type == 'Actual' or not t.rate else {tax_name}, mny(a), '', 0]) -%}}{{%- endif -%}}{{%- endif -%}}{{%- endfor -%}}",
+			f"{{%- set _x = lines.append([esc(tt) if t.charge_type == 'Actual' or not t.rate else {tax_name}, mny(a), '', 0, 'tax' ~ lines|length]) -%}}{{%- endif -%}}{{%- endif -%}}{{%- endfor -%}}",
 			"{%- set TAX = tn.sum -%}{%- set TOTALS = [] -%}{%- set disc = (doc.discount_amount or 0)|float -%}",
-			f"{{%- if disc and doc.apply_discount_on != 'Grand Total' and not tn.inc -%}}{{%- set _x = TOTALS.extend([[{L('total')}, mny(doc.total), '', 0], [{L('discount')}, mny(-disc), '', 0]]) -%}}{{%- endif -%}}",
-			f"{{%- if tn.some or disc -%}}{{%- set _x = TOTALS.append([{L('net_total')}, mny(doc.net_total), '', 0]) -%}}{{%- endif -%}}{{%- set _x = TOTALS.extend(lines) -%}}",
-			f"{{%- if doc.get('rounding_adjustment') and doc.get('rounded_total') -%}}{{%- set _x = TOTALS.append([{L('rounding')}, mny(doc.rounding_adjustment), '', 0]) -%}}{{%- endif -%}}",
-			f"{{%- set _x = TOTALS.append([{grand}, mny(GRAND), 'g', 0]) -%}}",
-			f"{{%- if {paid} -%}}{{%- set left = {balance} -%}}{{%- set _x = TOTALS.extend([[{L('paid')}, mny(GRAND - left), '', 1], [{L('balance')}, mny(left), 'b', 1]]) -%}}{{%- endif -%}}",
+			f"{{%- if disc and doc.apply_discount_on != 'Grand Total' and not tn.inc -%}}{{%- set _x = TOTALS.extend([[{L('total')}, mny(doc.total), '', 0, 'total'], [{L('discount')}, mny(-disc), '', 0, 'discount']]) -%}}{{%- endif -%}}",
+			f"{{%- if tn.some or disc -%}}{{%- set _x = TOTALS.append([{L('net_total')}, mny(doc.net_total), '', 0, 'net_total']) -%}}{{%- endif -%}}{{%- set _x = TOTALS.extend(lines) -%}}",
+			f"{{%- if doc.get('rounding_adjustment') and doc.get('rounded_total') -%}}{{%- set _x = TOTALS.append([{L('rounding')}, mny(doc.rounding_adjustment), '', 0, 'rounding']) -%}}{{%- endif -%}}",
+			f"{{%- set _x = TOTALS.append([{grand}, mny(GRAND), 'g', 0, 'grand_total']) -%}}",
+			f"{{%- if {paid} -%}}{{%- set left = {balance} -%}}{{%- set _x = TOTALS.extend([[{L('paid')}, mny(GRAND - left), '', 1, 'paid'], [{L('balance')}, mny(left), 'b', 1, 'balance']]) -%}}{{%- endif -%}}",
 		]
 
 	def page(self):
@@ -529,6 +566,7 @@ class Native(Renderer):
 
 SPECIAL = {
 	"title": "esc(TITLE[0])",
+	"title_second": "esc(TITLE[2])",
 	"company_name": "esc(C.name)",
 	"company_name_ar": "esc(C.arabic)",
 	"company_address": "C.address",
@@ -541,13 +579,15 @@ SPECIAL = {
 	"net_total": "mny(NET)",
 	"total_tax": "mny(TAX)",
 	"grand_total": "mny(GRAND)",
-	"balance": "mny(doc.get('outstanding_amount'))",
+	"paid": "mny(GRAND - (GRAND - (doc.get('advance_paid') or 0) if doc.doctype == 'Sales Order' else (doc.get('outstanding_amount') or 0)))",
+	"balance": "mny(GRAND - (doc.get('advance_paid') or 0) if doc.doctype == 'Sales Order' else doc.get('outstanding_amount'))",
 	"currency": "esc(CUR)",
 	"amount_in_words": "esc(WORDS)",
-	"amount_in_words_ar": "(arw(GRAND, CUR) if GRAND else '')",
+	"amount_in_words_ar": "(esc(arw(GRAND, CUR)) if GRAND else '')",
 	"total_qty": "QTY",
 	"items_count": "ROWS|length",
 	"bank_name": "esc((BANK or {}).get('bank'))",
+	"bank_account_name": "esc((BANK or {}).get('account_name'))",
 	"bank_account_no": "esc((BANK or {}).get('bank_account_no'))",
 	"iban": "esc((BANK or {}).get('iban'))",
 	"issued_by": "esc(USER)",
@@ -574,7 +614,7 @@ def template(doctype, general, companies=None):
 	body = main[0]
 	if branches:
 		body = "".join(f"{{% {'elif' if n else 'if'} doc.company == {q(c)} %}}{html}" for n, (c, html, _u) in enumerate(branches)) + f"{{% else %}}{body}{{% endif %}}"
-	return "\n".join(head) + "\n" + library + style.font_link() + "\n" + body
+	return "\n".join(head) + "\n" + library + style.font_link(tuple(sorted({f for x in [general, *(companies or {}).values()] if x for f in fonts_used(x)}))) + "\n" + body
 
 
 def pack(html, info):

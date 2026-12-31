@@ -23,6 +23,53 @@ def clean_image(value):
 	return value if value in IMAGES or (FILE.match(value) and ".." not in value) else ""
 
 
+FAMILIES = {
+	"calibri": ("Calibri", "'GPS calibri','GPS Arabic','GPS SAR',Calibri,Carlito"),
+	"arial": ("Arial", "'GPS arial','GPS Arabic','GPS SAR',Arial,'Liberation Sans'"),
+	"times": ("Times New Roman", "'GPS times','GPS Arabic','GPS SAR','Times New Roman','Liberation Serif'"),
+	"courier": ("Courier New", "'GPS courier','GPS Arabic','GPS SAR','Courier New','Liberation Mono'"),
+}
+
+
+def family(key):
+	return f"font-family:{FAMILIES[key][1]},sans-serif"
+
+
+def clean_look(raw):
+	"""ff font, sz size in px, fg text color, bg fill, bd 1 = bold / 2 = not bold, it, un."""
+	raw = raw if isinstance(raw, dict) else {}
+	out = {}
+	if raw.get("ff") in FAMILIES:
+		out["ff"] = raw["ff"]
+	if cint(raw.get("sz")):
+		out["sz"] = min(max(cint(raw["sz"]), 5), 90)
+	for key in ("fg", "bg"):
+		if color(raw.get(key)):
+			out[key] = color(raw[key])
+	if cint(raw.get("bd")) in (1, 2):
+		out["bd"] = cint(raw["bd"])
+	for key in ("it", "un"):
+		if cint(raw.get(key)):
+			out[key] = 1
+	return out
+
+
+def look_css(look):
+	rules = []
+	if look.get("ff"):
+		rules.append(family(look["ff"]))
+	for key, rule in (("sz", "font-size:{}px"), ("fg", "color:{}"), ("bg", "background:{}")):
+		if look.get(key):
+			rules.append(rule.format(look[key]))
+	if look.get("bd"):
+		rules.append(f"font-weight:{700 if look['bd'] == 1 else 400}")
+	if look.get("it"):
+		rules.append("font-style:italic")
+	if look.get("un"):
+		rules.append("text-decoration:underline")
+	return rules
+
+
 def _cell(raw):
 	raw = raw if isinstance(raw, dict) else {}
 	cell = {}
@@ -32,14 +79,7 @@ def _cell(raw):
 		cell["al"] = raw["al"]
 	if raw.get("va") in ("middle", "bottom"):
 		cell["va"] = raw["va"]
-	for key in ("bd", "it", "un"):
-		if cint(raw.get(key)):
-			cell[key] = 1
-	if cint(raw.get("sz")):
-		cell["sz"] = min(max(cint(raw["sz"]), 5), 60)
-	for key in ("fg", "bg"):
-		if color(raw.get(key)):
-			cell[key] = color(raw[key])
+	cell.update(clean_look(raw))
 	hidden = "".join(s for s in "trbl" if s in cstr(raw.get("nb")))
 	if hidden:
 		cell["nb"] = hidden
@@ -92,7 +132,7 @@ def clean_table(raw):
 		"cw": widths,
 		"rows": rows,
 		"bw": min(max(flt(raw.get("bw", 1)), 0), 6),
-		"bc": color(raw.get("bc")),
+		"bc": "transparent" if raw.get("bc") == "transparent" else color(raw.get("bc")),
 		"pad": min(max(cint(raw.get("pad", 4)), 0), 40),
 	}
 
@@ -128,9 +168,7 @@ def render(block, fill, image, lines, line_color, edit=False, repeat=None):
 				css.append(f"height:{row['h']:g}px")
 			for side, name in (("t", "top"), ("r", "right"), ("b", "bottom"), ("l", "left")):
 				css.append(f"border-{name}:{'0 hidden' if side in cell.get('nb', '') else border or '0'}")
-			for key, rule in (("sz", "font-size:{}px"), ("fg", "color:{}"), ("bg", "background:{}"), ("bd", "font-weight:700"), ("it", "font-style:italic"), ("un", "text-decoration:underline")):
-				if cell.get(key):
-					css.append(rule.format(cell[key]))
+			css += look_css(cell)
 			span = "".join(f' {name}="{cell[key]}"' for key, name in (("cs", "colspan"), ("rs", "rowspan")) if cell.get(key))
 			mark = f' data-r="{i}" data-k="{j}"' if edit else ""
 			text = fill(cell["x"], line) if cell.get("x") else ""
