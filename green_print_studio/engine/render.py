@@ -11,6 +11,7 @@ from frappe.utils import cint, cstr, flt
 from green_print_studio.engine import codes, qr, style
 from green_print_studio.engine.context import Data, format_value, lines, number
 from green_print_studio.engine.labels import LABELS, bilingual, label
+from green_print_studio.engine.layout import BLOCKS
 from green_print_studio.engine.tax import uniform_rate
 
 HEAD = {"co", "title", "logo"}
@@ -60,7 +61,7 @@ class Renderer:
 		if not html and not self.edit:
 			return ""
 		if not html:
-			html = f'<span class="none">{escape_html(frappe._("Empty on this voucher"))}</span>'
+			html = f'<span class="none">{escape_html(frappe._("{0}: empty on this voucher").format(frappe._(BLOCKS[b["t"]])))}</span>'
 		classes = " ".join(c for c in (f"sz-{b['sz']}" if b["sz"] else "", "bold" if b.get("bd") else "") if c)
 		style_ = f' style="text-align:{b["al"]}!important"' if b["al"] else ""
 		edit = f' data-i="{b["id"]}"' if self.edit else ""

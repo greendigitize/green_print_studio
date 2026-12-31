@@ -1,11 +1,70 @@
 frappe.pages["green-print-studio"].on_page_load = function (wrapper) {
-	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Green Print Studio"), single_column: true });
+	// v15 keeps its workspace list on the left, exactly like Expenses or Stock. v16 has its own sidebar.
+	const v15 = parseInt((frappe.boot.versions || {}).frappe) < 16;
+	const page = frappe.ui.make_app_page({ parent: wrapper, title: v15 ? __("Print Studio") : __("Green Print Studio"), single_column: !v15 });
+	if (v15) wrapper.workspace_list = new GreenWorkspaceList(wrapper);
 	wrapper.studio = new GreenPrintStudio(wrapper, page);
 };
 
 frappe.pages["green-print-studio"].on_page_show = function (wrapper) {
+	if (wrapper.workspace_list) {
+		wrapper.workspace_list.show();
+		// a workspace shows no breadcrumb; the desk adds one to every other page
+		delete frappe.breadcrumbs.all[frappe.breadcrumbs.current_page()];
+		frappe.breadcrumbs.update();
+	}
 	wrapper.studio && wrapper.studio.show();
 };
+
+// The left list of v15. The desk draws it only on its own workspace page, so it is drawn here the same way.
+class GreenWorkspaceList {
+	constructor(wrapper) {
+		this.side = $('<div class="list-sidebar overlay-sidebar hidden-xs hidden-sm"><div class="desk-sidebar list-unstyled sidebar-menu"></div></div>')
+			.appendTo($(wrapper).find(".layout-side-section").addClass("gpst-side"))
+			.find(".desk-sidebar");
+		this.side.on("click", ".standard-sidebar-label", (e) => {
+			const label = $(e.currentTarget);
+			const closed = label.attr("aria-expanded") === "true";
+			label.attr("aria-expanded", String(!closed)).find("use").attr("href", closed ? "#es-line-right-chevron" : "#es-line-down");
+			label.siblings(".sidebar-item-container").toggleClass("hidden", closed);
+		});
+		this.side.on("click", ".drop-icon", (e) => {
+			const button = $(e.currentTarget);
+			const child = button.closest(".sidebar-item-container").children(".sidebar-child-item").toggleClass("hidden");
+			button.find("use").attr("href", child.hasClass("hidden") ? "#es-line-down" : "#es-line-up");
+		});
+	}
+
+	show() {
+		frappe.call({ method: "frappe.desk.desktop.get_workspace_sidebar_items" }).then((r) => {
+			const pages = ((r && r.message && r.message.pages) || []).filter((p) => !p.is_hidden);
+			const text = JSON.stringify(pages.map((p) => [p.name, p.title, p.icon, p.parent_page, p.public]));
+			if (text === this.text) return;
+			this.text = text;
+			this.side.html(
+				this.section(__("Personal", null, "Workspace Category"), pages.filter((p) => !p.public)) +
+					this.section(__("Public", null, "Workspace Category"), pages.filter((p) => p.public))
+			);
+		});
+	}
+
+	section(label, pages) {
+		const top = pages.filter((p) => !p.parent_page);
+		if (!top.length) return "";
+		return `<div class="standard-sidebar-section nested-container"><button class="btn-reset standard-sidebar-label" aria-expanded="true"><span>${frappe.utils.icon("es-line-down", "xs")}</span><span class="section-title">${label}</span></button>${top.map((p) => this.item(p, pages)).join("")}</div>`;
+	}
+
+	item(p, pages) {
+		const esc = frappe.utils.escape_html;
+		const children = pages.filter((c) => c.parent_page === p.title && c.name !== p.name);
+		const slug = frappe.router.slug(p.title);
+		const icon = p.public ? frappe.utils.icon(p.icon || "folder-normal", "md") : `<span class="indicator ${esc(p.indicator_color || "green")}"></span>`;
+		return `<div class="sidebar-item-container"><div class="desk-sidebar-item standard-sidebar-item ${p.public && slug === "print-studio" ? "selected" : ""}">
+			<a href="/app/${p.public ? "" : "private/"}${esc(slug)}" class="item-anchor" title="${esc(__(p.title))}"><span class="sidebar-item-icon">${icon}</span><span class="sidebar-item-label">${esc(__(p.title))}</span></a>
+			<div class="sidebar-item-control">${children.length ? `<button class="btn-reset drop-icon" aria-label="${__("Open")}">${frappe.utils.icon("es-line-down", "sm")}</button>` : ""}</div></div>
+			<div class="sidebar-child-item nested-container hidden">${children.map((c) => this.item(c, pages)).join("")}</div></div>`;
+	}
+}
 
 class GreenPrintStudio {
 	constructor(wrapper, page) {
@@ -267,7 +326,7 @@ class GreenPrintStudio {
 		this.$("[data-k=paper]").val(this.layout.paper);
 		this.$("[data-a=undo]").prop("disabled", !this.undo.length);
 		this.$("[data-a=redo]").prop("disabled", !this.redo.length);
-		this.$("[data-design]").each((_, b) => b.classList.toggle("on", b.dataset.design === this.layout.design));
+		this.$("[data-design]").each((_, b) => void b.classList.toggle("on", b.dataset.design === this.layout.design));
 		if (!o.keep_inspector) this.inspector();
 		if (o.wait) {
 			clearTimeout(this.timer);
@@ -695,8 +754,8 @@ class GreenPrintStudio {
 	// ---- code list -------------------------------------------------------------------------
 	tab(view) {
 		this.view = view;
-		this.$("[data-tab]").each((_, b) => b.classList.toggle("on", b.dataset.tab === view));
-		this.$("[data-view]").each((_, v) => (v.style.display = v.dataset.view === view ? "" : "none"));
+		this.$("[data-tab]").each((_, b) => void b.classList.toggle("on", b.dataset.tab === view));
+		this.$("[data-view]").each((_, v) => void (v.style.display = v.dataset.view === view ? "" : "none"));
 		if (view === "codes") this.codes();
 		else this.fit();
 	}
