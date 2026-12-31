@@ -1,0 +1,57 @@
+import json
+import unittest
+
+import frappe
+
+from green_print_studio.engine import codes, layout, qr
+from green_print_studio.engine.context import Data, arabic_words
+from green_print_studio.engine.labels import PROFILES
+from green_print_studio.engine.render import page
+from green_print_studio.engine.sample_doc import make
+from green_print_studio.engine.tax import item_tax
+
+
+class TestEngine(unittest.TestCase):
+	def test_every_document_and_design_renders(self):
+		for doctype in PROFILES:
+			for design in layout.DESIGNS:
+				for lang in ("", "ar", "ur"):
+					html = page(layout.sample(doctype, design, lang=lang), make(doctype))
+					self.assertIn("SAMPLE-0001", html)
+			self.assertIn("SAMPLE-0001", page(layout.sample(doctype, paper="80mm"), make(doctype)))
+
+	def test_tax_v15_text_shared_between_same_items(self):
+		doc = {
+			"conversion_rate": 2,
+			"items": [{"name": "a", "item_code": "X", "net_amount": 100}, {"name": "b", "item_code": "X", "net_amount": 300}],
+			"taxes": [{"name": "t", "charge_type": "On Net Total", "rate": 15, "item_wise_tax_detail": json.dumps({"X": [15, 120]})}],
+		}
+		self.assertEqual({k: v[1] for k, v in item_tax(doc).items()}, {"a": 15, "b": 45})
+
+	def test_tax_v16_table(self):
+		doc = {
+			"conversion_rate": 1,
+			"items": [{"name": "a", "item_code": "X", "net_amount": 100}],
+			"taxes": [{"name": "t", "charge_type": "On Net Total", "rate": 15}],
+			"item_wise_tax_details": [{"item_row": "a", "tax_row": "t", "rate": 15, "amount": 15}],
+		}
+		self.assertEqual(item_tax(doc), {"a": (15, 15)})
+
+	def test_codes_are_look_ups_only(self):
+		data = Data(make("Sales Invoice"))
+		self.assertEqual(codes.fill("{{ party_name }}", data), "Sample Customer Est.")
+		self.assertEqual(codes.fill("{{ doc.taxes[0].rate }}", data), codes.fill("{{ taxes[0].rate }}", data))
+		self.assertIn("frappe.db", codes.fill('{{ frappe.db.sql("select 1") }}', data))
+		self.assertNotIn("<script", codes.fill("<script>{{ doc.name }}", data))
+		self.assertIn("{{ nothing_here }}", codes.fill("{{ nothing_here }}", data))
+
+	def test_bad_layout_is_cleaned(self):
+		out = layout.clean({"color": "red;}", "design": "x", "blocks": [{"t": "logo", "url": "/files/../../x.png"}, {"t": "bad"}, {"t": "field", "f": "a b"}]}, "Quotation")
+		self.assertEqual((out["color"], out["design"], len(out["blocks"])), (layout.DEFAULT_COLOR, "compact", 2))
+		self.assertEqual(out["blocks"][0]["url"], "")
+
+	def test_words_and_codes(self):
+		self.assertIn("هللة", arabic_words(10.25, "SAR"))
+		self.assertTrue(qr.barcode_uri("ACC-SINV-2026-00001").startswith("data:image/png"))
+		self.assertIsNone(qr.barcode_uri("فاتورة"))
+		self.assertTrue(frappe.db.exists("Role", "Print Studio Manager"))
