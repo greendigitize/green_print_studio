@@ -62,6 +62,6 @@ In a Letter Head or your own Print Format the ready-made codes work as `{{ green
 
 ## Contact
 
-greendigitize@gmail.com by HAFIZ SAQIB. The idea of a large ready-made print library comes from [ERPNext Print Pack](https://github.com/ERPNEXT-PAKISTAN/ERPNext-Print-Pack) (MIT); this app is written from the start with its own engine.
+greendigitize@gmail.com by HAFIZ SAQIB.
 
 Made with 💝 from Pakistan
