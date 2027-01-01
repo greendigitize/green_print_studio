@@ -6,6 +6,10 @@ Drag and drop print designer for ERPNext. Start from a ready design, move the bl
 
 ![Studio](assets/01-studio.png)
 
+| Double-click and write | Table with codes |
+|---|---|
+| ![Write anywhere](assets/05-write-anywhere.png) | ![Table](assets/06-table.png) |
+
 ## Features
 
 - **Free placement**: drag company, title, party, items, totals, words, bank, QR, barcode, signatures, own text or any field to any place on the paper; dropped on another block the two swap, everything else stays where it is
@@ -46,7 +50,7 @@ Give the role **Print Studio Manager** to the users who may design prints. Every
 
 ## Codes
 
-Codes go into the Text, Terms and Title blocks. The **Code List** tab shows all of them for the open document, custom fields included.
+Codes go into any text on the paper and into table cells. The **Code List** tab shows all of them for the open document, custom fields included.
 
 | Text | Code |
 |---|---|
@@ -54,13 +58,13 @@ Codes go into the Text, Terms and Title blocks. The **Code List** tab shows all 
 | Company VAT / Tax No | `{{ company_vat }}` |
 | Voucher number | `{{ doc.name }}` |
 | Any voucher field | `{{ doc.fieldname }}` |
-| Field of the item line (Text column of the Items Table) | `{{ item.batch_no }}` |
+| Field of the item line (Items Table, or a Table row that repeats) | `{{ item.batch_no }}` |
 | First line of another table | `{{ taxes[0].rate }}` |
 | Company or party record | `{{ company.phone_no }}` `{{ party.tax_id }}` |
-| Total VAT, final total | `{{ total_tax }}` `{{ grand_total }}` |
+| Total before VAT, VAT, final total | `{{ total_before_vat }}` `{{ vat_total }}` `{{ grand_total }}` |
 | Amount in words | `{{ amount_in_words }}` `{{ amount_in_words_ar }}` |
 
-In a Letter Head or your own Print Format the ready-made codes work as `{{ green_value(doc, "total_tax") }}`.
+In a Letter Head or your own Print Format the ready-made codes work as `{{ green_value(doc, "vat_total") }}`.
 
 ## Contact
 

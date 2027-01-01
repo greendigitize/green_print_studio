@@ -229,7 +229,7 @@ const GreenTable = {
 		const total = (label, code, last) => row([Object.assign({ x: label, al: "right", cs: 5, bd: last }, last && { bg: color, fg: "#ffffff" }), {}, {}, {}, {}, Object.assign({ x: `{{ ${code} }}`, al: "right", cs: 2, bd: 1 }, last && { bg: color, fg: "#ffffff" }), {}]);
 		return {
 			cw: cols.map((c) => c[3]), bw: 1, bc: "", pad: 4,
-			rows: [row(cols.map((c) => head(c[0], c[2])), { hd: 1 }), row(cols.map((c) => ({ x: `{{ item.${c[1]} }}`, al: c[2] })), { each: 1 }), total("Total before VAT", "net_total"), total("VAT", "total_tax"), total("Total {{ currency }}", "grand_total", 1)],
+			rows: [row(cols.map((c) => head(c[0], c[2])), { hd: 1 }), row(cols.map((c) => ({ x: `{{ item.${c[1]} }}`, al: c[2] })), { each: 1 }), total("Total before VAT", "total_before_vat"), total("VAT", "vat_total"), total("Total {{ currency }}", "grand_total", 1)],
 		};
 	},
 };
@@ -314,6 +314,17 @@ class GreenPrintStudio {
 				<label>${__("Language")}<select data-k="lang">${opt([["", "English"], ["ar", "English + Arabic"], ["ur", "English + Urdu"]])}</select></label>
 				<label>${__("Paper")}<select data-k="paper">${opt([["A4", "A4"], ["80mm", __("80mm thermal")]])}</select></label>
 				<div><label>${__("Preview with")}</label><div class="gpst-voucher"></div></div>
+				<div class="gpst-tool">
+					<button data-a="undo" title="${__("Back")} (Ctrl+Z)" aria-label="${__("Back")}"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+					<button data-a="save" title="${__("Save")} (Ctrl+S)">${__("Save")}</button>
+					<button data-a="redo" title="${__("Forward")} (Ctrl+Y)" aria-label="${__("Forward")}"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+					<i></i>
+					<button data-a="save_as" title="${__("Keeps this design under a new name. The original stays as it was saved")}">${__("Save As")}</button>
+					<button data-a="reset" title="${__("The design as it was after the installation")}">${__("Reset")}</button>
+					<i></i>
+					<button data-a="full" title="${__("More room for the paper")}">${__("Full Page")}</button>
+					<button data-a="publish" class="gpst-pub">${__("Publish")}</button>
+				</div>
 				<div class="gpst-tabs"><button data-tab="design" class="on">${__("Design")}</button><button data-tab="codes">${__("Code List")}</button></div>
 			</div>
 			<div data-view="design">
@@ -325,17 +336,6 @@ class GreenPrintStudio {
 						.map(([k, l]) => `<button data-t="${k}">${this.esc(__(l))}</button>`)
 						.join("")}<p>${__("Drag a block to any place on the paper, or click it to add it. Then pull its corners to change the size.")}</p></div>
 					<div class="gpst-desk">
-						<div class="gpst-tool">
-							<button data-a="undo" title="${__("Back")} (Ctrl+Z)" aria-label="${__("Back")}"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
-							<button data-a="save" title="${__("Save")} (Ctrl+S)">${__("Save")}</button>
-							<button data-a="redo" title="${__("Forward")} (Ctrl+Y)" aria-label="${__("Forward")}"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
-							<i></i>
-							<button data-a="save_as" title="${__("Keeps this design under a new name. The original stays as it was saved")}">${__("Save As")}</button>
-							<button data-a="reset" title="${__("The design as it was after the installation")}">${__("Reset")}</button>
-							<i></i>
-							<button data-a="full" title="${__("More room for the paper")}">${__("Full Page")}</button>
-							<button data-a="publish" class="gpst-pub">${__("Publish")}</button>
-						</div>
 						<div class="gpst-fit"><div class="gpst-paper"></div></div></div>
 					<div class="gpst-pane gpst-ins"></div>
 				</div>
@@ -366,7 +366,6 @@ class GreenPrintStudio {
 			render_input: true,
 		});
 
-		this.page.set_primary_action(__("Publish"), () => this.publish());
 		const menu = [
 			[__("Test PDF"), () => this.test_pdf()],
 			[__("Use as Default Print"), () => this.set_default()],
@@ -406,6 +405,17 @@ class GreenPrintStudio {
 		root.on("click", "[data-a=full]", () => this.full(!root.hasClass("full")));
 		$(document).on("page-change", () => frappe.get_route()[0] !== "green-print-studio" && this.full(false));
 		document.addEventListener("scroll", () => this.place_panes(), true);
+		// v15 slides its page title in and out a moment after scrolling: follow it all the way
+		const follow = (e) => {
+			if (!(e.target.classList && e.target.classList.contains("page-head"))) return;
+			const end = Date.now() + 700;
+			const step = () => {
+				this.place_panes();
+				if (Date.now() < end) setTimeout(step, 30);
+			};
+			step();
+		};
+		document.addEventListener("transitionrun", follow);
 		window.addEventListener("resize", () => this.place_panes());
 		root.on("click", "[data-design]", (e) => this.apply_sample(e.currentTarget.dataset.design));
 		root.on("click", "[data-t]", (e) => {
@@ -523,8 +533,15 @@ class GreenPrintStudio {
 					if (r.height && r.top <= from + 80 && r.bottom > head && /sticky|fixed/.test(getComputedStyle(el).position)) head = r.bottom;
 				});
 			}
-			const top = Math.max(work.getBoundingClientRect().top, head);
+			// the row with Save and Publish stays on top, the lists begin below it
+			const bar = this.$(".gpst-bar")[0];
+			$(bar).find("select").each((_, el) => void (el.title = el.selectedOptions[0] ? el.selectedOptions[0].text : ""));
+			bar.classList.remove("wrap");
+			bar.classList.toggle("wrap", bar.scrollWidth > bar.clientWidth + 1);
+			const stuck = getComputedStyle(bar).position === "sticky" ? bar.offsetHeight : 0;
+			const top = Math.max(work.getBoundingClientRect().top, head + stuck);
 			this.root[0].style.setProperty("--gpst-top", `${Math.round(head - own.top)}px`);
+			this.root[0].style.setProperty("--gpst-list", `${Math.round(head - own.top) + stuck}px`);
 			this.root[0].style.setProperty("--gpst-high", `${Math.max(220, Math.round(Math.min(own.bottom, window.innerHeight, work.getBoundingClientRect().bottom) - top - 6))}px`);
 		});
 	}

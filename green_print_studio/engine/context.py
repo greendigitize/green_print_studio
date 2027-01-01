@@ -221,6 +221,11 @@ class Data:
 		value = flt(t.get("tax_amount")) if value is None else flt(value)
 		return -value if t.get("add_deduct_tax") == "Deduct" else value
 
+	@property
+	def vat_total(self):
+		"""Tax worked out by rate. Freight and other fixed charges in the tax table are not VAT."""
+		return sum(self._tax_amount(t) for t in self.doc.get("taxes") or [] if t.get("charge_type") != "Actual" and t.get("category") != "Valuation" and not t.get("is_tax_withholding_account"))
+
 	def totals(self, show_paid=False):
 		"""[(label key or (text,), amount or qty text, style)]"""
 		doc, rows = self.doc, []

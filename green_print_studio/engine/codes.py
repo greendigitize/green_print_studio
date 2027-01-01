@@ -16,7 +16,6 @@ from green_print_studio.engine.layout import BLOCKS
 from green_print_studio.engine.table import texts
 
 
-
 def escape_html(value):
 	return html.escape(html.unescape(cstr(value)))
 
@@ -46,7 +45,9 @@ SPECIAL = {
 	"party_vat": ("Customer / Supplier VAT / Tax No", ""),
 	"party_phone": ("Customer / Supplier mobile", ""),
 	"net_total": ("Total before tax", ""),
-	"total_tax": ("Total VAT / Tax", ""),
+	"total_before_vat": ("Total before VAT, with freight and other charges", ""),
+	"vat_total": ("Total VAT / Tax", ""),
+	"total_tax": ("All taxes and charges, with freight", ""),
 	"grand_total": ("Final total", ""),
 	"paid": ("Paid so far", ""),
 	"balance": ("Balance due", ""),
@@ -107,6 +108,10 @@ def special(name, data):
 		return "\n".join(value) if isinstance(value, list) else value
 	if name == "net_total":
 		return data.money(doc.get("net_total"))
+	if name == "vat_total":
+		return data.money(data.vat_total)
+	if name == "total_before_vat":
+		return data.money(flt(doc.get("net_total")) + data.total_tax - data.vat_total)
 	if name == "total_tax":
 		return data.money(data.total_tax)
 	if name == "grand_total":
@@ -228,7 +233,7 @@ def code_list(doctype, data=None):
 			"rows": [
 				_entry(label, name, f'{{{{ green_value(doc, "{name}") }}}}', "Ready", value_of(name), help=note)
 				for name, (label, note) in SPECIAL.items()
-				if not (profile["kind"] in ("payment", "journal") and name in ("net_total", "total_tax", "balance", "paid", "total_qty"))
+				if not (profile["kind"] in ("payment", "journal") and name in ("net_total", "total_tax", "vat_total", "total_before_vat", "balance", "paid", "total_qty"))
 				and not (profile["kind"] == "journal" and name.startswith("party_"))
 			],
 		},

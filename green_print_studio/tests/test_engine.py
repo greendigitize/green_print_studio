@@ -108,3 +108,10 @@ class TestEngine(unittest.TestCase):
 		from green_print_studio.engine.render import arabic
 
 		self.assertEqual(arabic('<b title="شركة">A شركة مصنع 12</b>'), '<b title="شركة">A <span class="az">شركة مصنع</span> 12</b>')
+
+	def test_freight_is_not_vat(self):
+		doc = make("Sales Invoice")
+		doc["taxes"] = [*doc["taxes"], frappe._dict(charge_type="Actual", description="Freight", tax_amount=20, rate=0)]
+		data = Data(doc, "ar")
+		self.assertAlmostEqual(data.total_tax - data.vat_total, 20)
+		self.assertEqual(codes.lookup("total_before_vat", data), data.money(doc["net_total"] + 20))

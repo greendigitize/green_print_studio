@@ -513,11 +513,11 @@ class Native(Renderer):
 		grand = f"{L('grand_total', ' §')}|replace('§', esc(CUR))"
 		if self.kind == "qty":
 			return [
-				"{%- set qn = namespace(v=0) -%}{%- for r in ROWS -%}{%- set qn.v = qn.v + (r.qty or 0) -%}{%- endfor -%}{%- set NET = 0 -%}{%- set TAX = 0 -%}{%- set QTY = num(doc.get('total_qty') or qn.v) -%}",
+				"{%- set qn = namespace(v=0) -%}{%- for r in ROWS -%}{%- set qn.v = qn.v + (r.qty or 0) -%}{%- endfor -%}{%- set NET = 0 -%}{%- set TAX = 0 -%}{%- set VATS = 0 -%}{%- set QTY = num(doc.get('total_qty') or qn.v) -%}",
 				f"{{%- set TOTALS = [[{L('total_qty')}, QTY, 'g', 0, 'total_qty']] -%}}",
 			]
 		if self.kind in ("payment", "journal"):
-			return [f"{{%- set NET = 0 -%}}{{%- set TAX = 0 -%}}{{%- set QTY = '' -%}}{{%- set TOTALS = [[{grand}, mny(GRAND), 'g', 0, 'grand_total']] -%}}"]
+			return [f"{{%- set NET = 0 -%}}{{%- set TAX = 0 -%}}{{%- set VATS = 0 -%}}{{%- set QTY = '' -%}}{{%- set TOTALS = [[{grand}, mny(GRAND), 'g', 0, 'grand_total']] -%}}"]
 		paid = "doc.advance_paid is defined and doc.advance_paid is not none" if self.doctype == "Sales Order" else "doc.get('outstanding_amount') is not none"
 		balance = "GRAND - (doc.advance_paid or 0)" if self.doctype == "Sales Order" else "(doc.get('outstanding_amount') or 0)"
 		words = "any" if self.lang else ""
@@ -525,11 +525,11 @@ class Native(Renderer):
 		if words:
 			tax_name = f"({self.by_country(0, False, '§')}|replace('§', ' ' ~ pct(t.rate) ~ '%')) if 'further' not in tt|lower and ('vat' in tt|lower or 'sales tax' in tt|lower or 'gst' in tt|lower or 'ضريبة' in tt) else {tax_name}"
 		return [
-			"{%- set NET = doc.net_total -%}{%- set tn = namespace(sum=0, some=false, inc=false) -%}{%- set QTY = fv(doc.get('total_qty'), 'Float') -%}{%- set lines = [] -%}",
-			"{%- for t in doc.taxes or [] -%}{%- if t.get('category') != 'Valuation' -%}{%- set a = t.get('tax_amount_after_discount_amount') -%}{%- set a = (a if a is not none else t.tax_amount or 0)|float * (-1 if t.get('add_deduct_tax') == 'Deduct' else 1) -%}{%- set tn.sum = tn.sum + a -%}",
+			"{%- set NET = doc.net_total -%}{%- set tn = namespace(sum=0, vat=0, some=false, inc=false) -%}{%- set QTY = fv(doc.get('total_qty'), 'Float') -%}{%- set lines = [] -%}",
+			"{%- for t in doc.taxes or [] -%}{%- if t.get('category') != 'Valuation' -%}{%- set a = t.get('tax_amount_after_discount_amount') -%}{%- set a = (a if a is not none else t.tax_amount or 0)|float * (-1 if t.get('add_deduct_tax') == 'Deduct' else 1) -%}{%- set tn.sum = tn.sum + a -%}{%- if t.charge_type != 'Actual' and not t.get('is_tax_withholding_account') -%}{%- set tn.vat = tn.vat + a -%}{%- endif -%}",
 			"{%- if a -%}{%- set tn.some = true -%}{%- if t.get('included_in_print_rate') -%}{%- set tn.inc = true -%}{%- endif -%}{%- set tt = (t.description or t.account_head or '')|striptags|trim -%}",
 			f"{{%- set _x = lines.append([esc(tt) if t.charge_type == 'Actual' or not t.rate else {tax_name}, mny(a), '', 0, 'tax' ~ lines|length]) -%}}{{%- endif -%}}{{%- endif -%}}{{%- endfor -%}}",
-			"{%- set TAX = tn.sum -%}{%- set TOTALS = [] -%}{%- set disc = (doc.discount_amount or 0)|float -%}",
+			"{%- set TAX = tn.sum -%}{%- set VATS = tn.vat -%}{%- set TOTALS = [] -%}{%- set disc = (doc.discount_amount or 0)|float -%}",
 			f"{{%- if disc and doc.apply_discount_on != 'Grand Total' and not tn.inc -%}}{{%- set _x = TOTALS.extend([[{L('total')}, mny(doc.total), '', 0, 'total'], [{L('discount')}, mny(-disc), '', 0, 'discount']]) -%}}{{%- endif -%}}",
 			f"{{%- if tn.some or disc -%}}{{%- set _x = TOTALS.append([{L('net_total')}, mny(doc.net_total), '', 0, 'net_total']) -%}}{{%- endif -%}}{{%- set _x = TOTALS.extend(lines) -%}}",
 			f"{{%- if doc.get('rounding_adjustment') and doc.get('rounded_total') -%}}{{%- set _x = TOTALS.append([{L('rounding')}, mny(doc.rounding_adjustment), '', 0, 'rounding']) -%}}{{%- endif -%}}",
@@ -578,6 +578,8 @@ SPECIAL = {
 	"party_phone": "esc(B.phone)",
 	"net_total": "mny(NET)",
 	"total_tax": "mny(TAX)",
+	"vat_total": "mny(VATS)",
+	"total_before_vat": "mny((NET or 0) + TAX - VATS)",
 	"grand_total": "mny(GRAND)",
 	"paid": "mny(GRAND - (GRAND - (doc.get('advance_paid') or 0) if doc.doctype == 'Sales Order' else (doc.get('outstanding_amount') or 0)))",
 	"balance": "mny(GRAND - (doc.get('advance_paid') or 0) if doc.doctype == 'Sales Order' else doc.get('outstanding_amount'))",
