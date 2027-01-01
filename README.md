@@ -35,6 +35,8 @@ Drag and drop print designer for ERPNext. Start from a ready design, move the bl
 cd ~/frappe-bench
 bench get-app https://github.com/greendigitize/green_print_studio.git
 bench --site your-site install-app green_print_studio
+bench --site your-site migrate
+bench --site your-site clear-cache
 bench restart
 ```
 
